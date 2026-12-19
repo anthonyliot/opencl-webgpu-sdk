@@ -1,0 +1,35 @@
+// Compiled directly into the executable. Strong edges from main retain the
+// application registry and extract the runtime even with LTO and section GC.
+#include <emscripten.h>
+#include <emscripten/eventloop.h>
+#include <cstdio>
+#include "lifecycle.hpp"
+#include "byte-transfer.hpp"
+@includes@
+
+namespace {
+clwebgpu::Lifecycle session;
+bool installed = false;
+constexpr bool explicitOwner = @explicit_owner@;
+}
+
+extern "C" int clwgpuShutdown(int status) {
+    return session.close([] { return clwebgpu::shutdown(); }, [status](bool clean) {
+        if (!clean) std::fputs("OpenCL teardown failed\n", stderr);
+        if (explicitOwner) emscripten_runtime_keepalive_pop();
+        EM_ASM({
+            if (Module['onOpenCLComplete']) Module['onOpenCLComplete'](!!$0, $1, !!$2);
+        }, installed, status, clean);
+    });
+}
+
+@linkage@ int clwgpu_user_main(int, char**);
+int main(int argc, char** argv) {
+    if (!session.start()) return 1;
+    if (explicitOwner) emscripten_runtime_keepalive_push();
+    installed = @registration@;
+    if (!installed) std::fputs("OpenCL package installation failed\n", stderr);
+    const int status = installed ? clwgpu_user_main(argc, argv) : 1;
+    if (explicitOwner && status == 0 && session.active()) return 0;
+    return clwgpuShutdown(status) ? status : 1;
+}

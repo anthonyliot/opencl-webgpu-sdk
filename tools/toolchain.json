@@ -1,0 +1,43 @@
+{
+  "platform": "darwin-arm64",
+  "clspv": {
+    "checkout": "1d4213252ab5a849f9c2749859e0e0bf07db3538",
+    "llvm": "24.0.0git",
+    "sha256": {
+      "clspv": "cf724716d335a0ade9c63ece192d318520da97d912c627d506a0dd644e5ad975",
+      "clspv-reflection": "d503d0b259f5a27c754eb1f899a69eceaabea7a0aa9c7647dfa3e0f8b56d5ea4"
+    }
+  },
+  "spirvTools": {
+    "tag": "vulkan-sdk-1.4.363.0",
+    "version": "v2026.4",
+    "sha256": {
+      "spirv-opt": "3d51f2ab80b206d99d7404cca061920cafd26cfefcb2a43b6d1b678ab071698d",
+      "spirv-val": "eddf6e3fb5db58e1d52bdf956967fb4532325a800b644cf90a597ad924886e8e",
+      "spirv-dis": "44e02aeeb9941bf3dbbc474fa399c4684d7ea1e69e5569ef102a73afc4ef8aa6",
+      "spirv-as": "da59794a89ea423c90cab7e66e3a4afc001cb8cba8135191fc9b008e16d0b4cf"
+    }
+  },
+  "naga": {
+    "version": "31.0.1",
+    "sha256": {
+      "naga": "d022bc961762324c69dd6b03074ac9d6c4ef68c50b01dfa4fbad061196b31464"
+    }
+  },
+  "emscripten": {
+    "distribution": "Homebrew",
+    "tag": "7.0.5",
+    "version": "7.0.5-git",
+    "sha256": {
+      "emcc": "68efeea7dd13a37ec90acdf9e4f3d3f73ec417b554675e383f9f013d7cec4c52",
+      "em++": "1971afde1714aba3490c9dc41cf6357fb70e2678c35894f546268504e219b822",
+      "emcmake": "7f8a6fed8fc0631655e5822d18220d7d37637de7dc47cdb7b9bd56e1c6b8ad96"
+    },
+    "driverSHA256": "705ea3af2ff989fba1a0937c89c38237fdb05bf39b04e1d6a240c857d188d079",
+    "emdawnwebgpu": {
+      "version": "v20261105.214757",
+      "recipeSHA256": "41be70008ceb00d4a4cfe228728ad00d35046ab905bc48694e02f6f7c51cdc0e",
+      "archiveSHA512": "ad5cfd55ee87d4b878360a180295e368eca53677c97029e7ab40f6a1b655b41d40579f3290edc9d4ba4d48246367860c893dd475bb0a71dd78c491a0e69a364c"
+    }
+  }
+}
