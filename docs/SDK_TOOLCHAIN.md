@@ -1,4 +1,4 @@
-# Native prerequisites for 0.4.0-alpha.3
+# Native prerequisites for 0.4.0-alpha.4
 
 The tested host is macOS 27.3 on Apple silicon, with Xcode 27.3
 (27C47), AppleClang 21.0.0.21000503, Git, Python 3, Node 26.15.0,

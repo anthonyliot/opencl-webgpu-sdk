@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileHash,pins} from './toolchain.mjs';
 
-export const version='0.4.0-alpha.3';
+export const version='0.4.0-alpha.4';
 const stable={
   emcc:'33857101ce8e022ca9c427422154a11c21f03e03439ab2baa1690cbbcc829343',
   'em++':'33857101ce8e022ca9c427422154a11c21f03e03439ab2baa1690cbbcc829343',

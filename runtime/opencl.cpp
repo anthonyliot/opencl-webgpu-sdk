@@ -4,6 +4,7 @@
 #include "opencl.hpp"
 #include "upload.hpp"
 #include <algorithm>
+#include <list>
 #include <cstring>
 #include <unordered_map>
 #include <utility>
@@ -74,13 +75,12 @@ template <class T> cl_int release(T* handle, cl_int error) {
     return CL_SUCCESS;
 }
 
-// No user callbacks in this single-threaded subset. Reject reentry while an
-// Asyncify operation owns the suspended stack.
+// Reject reentry while Asyncify or a buffer retirement owns the runtime.
 template <class F> cl_int invoke(F fn) noexcept {
     if (busy) return CL_INVALID_OPERATION;
     busy = true;
     struct Reset {
-        ~Reset() { busy = false; }
+        ~Reset() { busy = false; gpu::notifyEvents(); }
     } reset;
     try {
         return fn();
@@ -130,11 +130,44 @@ struct _cl_command_queue : Object<_cl_command_queue> {
     std::shared_ptr<_cl_context> context;
     gpu::Ticket tail;
 };
+// Each view gets a separate lifetime even when two handles share storage.
+// Commands retain the aliasing Storage pointer, never the public handle.
+// A child holds its parent's alias until its own notifications have finished.
+struct MemoryRetirement {
+    struct Hook {
+        void (CL_CALLBACK *notify)(cl_mem, void*);
+        void* data;
+    };
+    gpu::Storage backing;
+    cl_mem token;
+    std::vector<Hook> callbacks;
+    MemoryRetirement(gpu::Storage storage, cl_mem handle) : backing(std::move(storage)), token(handle) {}
+    ~MemoryRetirement() {
+        const bool previous = std::exchange(busy, true);
+        for (auto it = callbacks.rbegin(); it != callbacks.rend(); ++it)
+            it->notify(token, it->data);
+        busy = previous;
+    }
+};
 struct _cl_mem : Object<_cl_mem> {
     std::shared_ptr<_cl_context> context;
     cl_mem_flags flags;
+    static constexpr cl_mem_flags kernelModes = CL_MEM_READ_WRITE | CL_MEM_READ_ONLY | CL_MEM_WRITE_ONLY;
+    static constexpr cl_mem_flags hostModes = CL_MEM_HOST_NO_ACCESS | CL_MEM_HOST_READ_ONLY | CL_MEM_HOST_WRITE_ONLY;
+    static bool conflictingModes(cl_mem_flags value) {
+        const auto multiple = [](cl_mem_flags x) { return x && (x & (x - 1)); };
+        return multiple(value & kernelModes) || multiple(value & hostModes);
+    }
+    bool permitsHost(bool writing) const {
+        return !(flags & (CL_MEM_HOST_NO_ACCESS | (writing ? CL_MEM_HOST_READ_ONLY : CL_MEM_HOST_WRITE_ONLY)));
+    }
     size_t size;
+    std::shared_ptr<MemoryRetirement> retirement;
     gpu::Storage buffer;
+    void bind(gpu::Storage data) {
+        retirement = std::make_shared<MemoryRetirement>(std::move(data), this);
+        buffer = gpu::Storage(retirement, retirement->backing.get());
+    }
     std::shared_ptr<_cl_mem> parent;
     size_t offset = 0;
     // Only complete root allocations can carry an observation. A mutation
@@ -210,10 +243,64 @@ struct _cl_event : Object<_cl_event> {
     cl_command_type type;
 };
 
+namespace {
+struct Notification {
+    std::shared_ptr<_cl_event> event;
+    cl_int trigger;
+    void (CL_CALLBACK *callback)(cl_event, cl_int, void*);
+    void* data;
+};
+std::list<Notification> notifications;
+}
+
+// One owner per Wasm instance. A subscription retains the ticket and queue
+// even if the caller releases its event before the read publishes. Complete
+// is also proof that running has passed, never a measured device start time.
+void clwebgpu::gpu::notifyEvents() noexcept {
+    if (busy || notifications.empty()) return;
+    busy = true;
+    for (auto it = notifications.begin(); it != notifications.end();) {
+        const auto state = status(it->event->ticket);
+        const bool ready = state == EventState::complete || state == EventState::failed ||
+            (state == EventState::submitted && it->trigger == CL_SUBMITTED) ||
+            (state == EventState::running && it->trigger != CL_COMPLETE);
+        if (!ready) { ++it; continue; }
+        auto entry = std::move(*it);
+        it = notifications.erase(it);
+        entry.callback(entry.event.get(), state == EventState::failed ? CL_OUT_OF_RESOURCES : entry.trigger,
+                       entry.data);
+    }
+    busy = false;
+}
+
 bool clwebgpu::install(Package p) {
     return registry.add(std::move(p));
 }
 bool clwebgpu::shutdown() {
+    if (busy) return false;
+    // No application handle is required to keep an outstanding callback
+    // alive. Drain its ticket before the last queue can retire.
+    if (!notifications.empty()) {
+        const auto result = invoke([] {
+            try {
+                for (const auto& item : notifications) {
+                    if (!gpu::wait(item.event->ticket)) {
+                        gpu::abortSubmission();
+                        return CL_OUT_OF_RESOURCES;
+                    }
+                }
+            } catch (...) {
+                gpu::abortSubmission();
+                throw;
+            }
+            return CL_SUCCESS;
+        });
+        if (result != CL_SUCCESS) {
+            if (!live) gpu::shutdown();
+            return false;
+        }
+        if (!notifications.empty()) return false;
+    }
     return !live && gpu::shutdown();
 }
 
@@ -285,6 +372,20 @@ cl_int clGetDeviceInfo(cl_device_id id, cl_device_info key, size_t n, void* out,
     case CL_DEVICE_LINKER_AVAILABLE:
     case CL_DEVICE_IMAGE_SUPPORT:
         return CL_RESULT(info.value<cl_bool>(CL_FALSE));
+    // Keep all OpenCL 1.2 image limits consistent with CL_DEVICE_IMAGE_SUPPORT.
+    // Backend texture limits do not describe objects this runtime can expose.
+    case CL_DEVICE_MAX_READ_IMAGE_ARGS:
+    case CL_DEVICE_MAX_WRITE_IMAGE_ARGS:
+    case CL_DEVICE_MAX_SAMPLERS:
+        return CL_RESULT(info.value<cl_uint>(0));
+    case CL_DEVICE_IMAGE2D_MAX_WIDTH:
+    case CL_DEVICE_IMAGE2D_MAX_HEIGHT:
+    case CL_DEVICE_IMAGE3D_MAX_WIDTH:
+    case CL_DEVICE_IMAGE3D_MAX_HEIGHT:
+    case CL_DEVICE_IMAGE3D_MAX_DEPTH:
+    case CL_DEVICE_IMAGE_MAX_BUFFER_SIZE:
+    case CL_DEVICE_IMAGE_MAX_ARRAY_SIZE:
+        return CL_RESULT(info.value<size_t>(0));
     case CL_DEVICE_LOCAL_MEM_SIZE:
         return CL_RESULT(info.value<cl_ulong>(caps.bindings.maxWorkgroupBytes));
     case CL_DEVICE_MAX_MEM_ALLOC_SIZE:
@@ -395,14 +496,37 @@ cl_int clGetCommandQueueInfo(cl_command_queue handle, cl_command_queue_info key,
     default: return CL_RESULT(CL_INVALID_VALUE);
     }
 }
+cl_int clGetSupportedImageFormats(cl_context handle, cl_mem_flags flags, cl_mem_object_type type,
+                                   cl_uint entries, cl_image_format* formats, cl_uint* count) {
+    CL_CALL({"ctx", traceId(handle)}, {"flags", flags}, {"type", type}, {"entries", entries});
+    if (!lookup(handle)) return CL_RESULT(CL_INVALID_CONTEXT);
+    switch (type) {
+    case CL_MEM_OBJECT_IMAGE1D:
+    case CL_MEM_OBJECT_IMAGE1D_BUFFER:
+    case CL_MEM_OBJECT_IMAGE1D_ARRAY:
+    case CL_MEM_OBJECT_IMAGE2D:
+    case CL_MEM_OBJECT_IMAGE2D_ARRAY:
+    case CL_MEM_OBJECT_IMAGE3D:
+        break;
+    default:
+        return CL_RESULT(CL_INVALID_VALUE);
+    }
+    constexpr cl_mem_flags storage = CL_MEM_USE_HOST_PTR | CL_MEM_ALLOC_HOST_PTR | CL_MEM_COPY_HOST_PTR;
+    if ((flags & ~(_cl_mem::kernelModes | _cl_mem::hostModes | storage)) || _cl_mem::conflictingModes(flags) ||
+        ((flags & CL_MEM_USE_HOST_PTR) && (flags & (CL_MEM_COPY_HOST_PTR | CL_MEM_ALLOC_HOST_PTR))) ||
+        (formats && !entries))
+        return CL_RESULT(CL_INVALID_VALUE);
+    // The single device supports zero formats. Both destinations are optional.
+    // Never write a placeholder descriptor, even if the caller has room for one.
+    if (count) *count = 0;
+    return CL_RESULT(CL_SUCCESS);
+}
 cl_mem clCreateBuffer(cl_context ctx, cl_mem_flags flags, size_t n, void* ptr, cl_int* error) {
     CL_CALL({"ctx", traceId(ctx)}, {"flags", flags}, {"n", n});
     return create<_cl_mem>(error, [&](auto& b) {
         if (!(b.context = lookup(ctx))) return CL_INVALID_CONTEXT;
-        constexpr cl_mem_flags access = CL_MEM_READ_WRITE | CL_MEM_READ_ONLY | CL_MEM_WRITE_ONLY;
-        auto mode = flags & access;
-        if ((mode && (mode & (mode - 1))) ||
-            (flags & ~(access | CL_MEM_COPY_HOST_PTR | CL_MEM_USE_HOST_PTR)) ||
+        if (_cl_mem::conflictingModes(flags) ||
+            (flags & ~(_cl_mem::kernelModes | _cl_mem::hostModes | CL_MEM_COPY_HOST_PTR | CL_MEM_USE_HOST_PTR)) ||
             ((flags & CL_MEM_USE_HOST_PTR) && (flags & CL_MEM_COPY_HOST_PTR)))
             return CL_INVALID_VALUE;
         if (!n || n % 4 || n > gpu::capabilities().maxAllocation) return CL_INVALID_BUFFER_SIZE;
@@ -412,7 +536,7 @@ cl_mem clCreateBuffer(cl_context ctx, cl_mem_flags flags, size_t n, void* ptr, c
         if (!gpu::available()) return CL_DEVICE_NOT_AVAILABLE;
         b.size = n;
         b.flags = flags;
-        b.buffer = gpu::allocate(n, ptr);
+        b.bind(gpu::allocate(n, ptr));
         return b.buffer ? CL_SUCCESS : CL_MEM_OBJECT_ALLOCATION_FAILURE;
     });
 }
@@ -422,23 +546,38 @@ cl_mem clCreateSubBuffer(cl_mem handle, cl_mem_flags flags, cl_buffer_create_typ
     return create<_cl_mem>(error, [&](auto& view) {
         auto root = lookup(handle);
         if (!root || root->parent) return CL_INVALID_MEM_OBJECT;
-        constexpr cl_mem_flags access = CL_MEM_READ_WRITE | CL_MEM_READ_ONLY | CL_MEM_WRITE_ONLY;
-        if (type != CL_BUFFER_CREATE_TYPE_REGION || !data || (flags & ~access) ||
-            (flags && (flags & (flags - 1)))) return CL_INVALID_VALUE;
-        if (flags && (root->flags & (CL_MEM_READ_ONLY | CL_MEM_WRITE_ONLY)) &&
-            flags != (root->flags & access)) return CL_INVALID_VALUE;
+        constexpr auto access = _cl_mem::kernelModes, host = _cl_mem::hostModes;
+        if (type != CL_BUFFER_CREATE_TYPE_REGION || !data || (flags & ~(access | host)) ||
+            _cl_mem::conflictingModes(flags)) return CL_INVALID_VALUE;
+        // Kernel and host restrictions inherit independently. Neither may be widened.
+        const auto kernelMode = flags & access, hostMode = flags & host;
+        if (kernelMode && (root->flags & (CL_MEM_READ_ONLY | CL_MEM_WRITE_ONLY)) &&
+            kernelMode != (root->flags & access)) return CL_INVALID_VALUE;
+        if (hostMode && (root->flags & host) && hostMode != CL_MEM_HOST_NO_ACCESS &&
+            hostMode != (root->flags & host)) return CL_INVALID_VALUE;
         const auto [origin, size] = *static_cast<const cl_buffer_region*>(data);
         if (!size || size % 4) return CL_INVALID_BUFFER_SIZE;
         if (origin > root->size || size > root->size - origin) return CL_INVALID_VALUE;
         if (origin % gpu::bindingAlignment) return CL_MISALIGNED_SUB_BUFFER_OFFSET;
         view.context = root->context;
-        view.buffer = root->buffer;
-        view.flags = flags ? (root->flags & ~access) | flags : root->flags;
+        view.bind(root->buffer);
+        const auto replace = (kernelMode ? access : 0) | (hostMode ? host : 0);
+        view.flags = (root->flags & ~replace) | flags;
         view.offset = origin;
         view.size = size;
         view.parent = std::move(root);
         return CL_SUCCESS;
     });
+}
+cl_int clSetMemObjectDestructorCallback(cl_mem handle, void (CL_CALLBACK *notify)(cl_mem, void*), void* data) {
+    CL_CALL({"handle", traceId(handle)});
+    return CL_RESULT(invoke([&] {
+        auto b = lookup(handle);
+        if (!b) return CL_INVALID_MEM_OBJECT;
+        if (!notify) return CL_INVALID_VALUE;
+        b->retirement->callbacks.push_back({notify, data});
+        return CL_SUCCESS;
+    }));
 }
 cl_int clGetMemObjectInfo(cl_mem handle, cl_mem_info key, size_t n, void* out, size_t* actual) {
     CL_CALL({"handle", traceId(handle)}, {"key", key}, {"n", n});
@@ -459,6 +598,16 @@ cl_int clGetMemObjectInfo(cl_mem handle, cl_mem_info key, size_t n, void* out, s
     case CL_MEM_OFFSET: return CL_RESULT(info.value<size_t>(b->offset));
     default: return CL_RESULT(CL_INVALID_VALUE);
     }
+}
+// The compiler lives entirely on the build host. A hint to unload it
+// cannot change a program, registry entry, pipeline or build option.
+cl_int clUnloadPlatformCompiler(cl_platform_id id) {
+    CL_CALL();
+    return CL_RESULT(id == &platform ? CL_SUCCESS : CL_INVALID_PLATFORM);
+}
+cl_int clUnloadCompiler() {
+    CL_CALL();
+    return CL_RESULT(CL_SUCCESS);
 }
 cl_program clCreateProgramWithSource(cl_context ctx, cl_uint n, const char** strings, const size_t* lengths,
                                      cl_int* error) {
@@ -815,6 +964,7 @@ cl_int rectangle(cl_command_type type, cl_command_queue queue, cl_mem source, cl
         if ((!write&&!a)||(!read&&!b)) return CL_INVALID_MEM_OBJECT;
         if ((a&&a->context!=q->context)||(b&&b->context!=q->context)) return CL_INVALID_CONTEXT;
         if (blocking>CL_TRUE||(read&&!output)||(write&&!input)) return CL_INVALID_VALUE;
+        if ((read && !a->permitsHost(false)) || (write && !b->permitsHost(true))) return CL_INVALID_OPERATION;
         // Bound pointer arithmetic separately. The caller owns host capacity.
         auto hostLimit=[](const void* p){return UINTPTR_MAX-reinterpret_cast<uintptr_t>(p);};
         auto src=plan_rect(a?a->size:hostLimit(input),from,region,sr,ss);
@@ -844,6 +994,7 @@ cl_int transfer(cl_command_queue queue, cl_mem handle, cl_bool blocking, size_t 
         if (q->context != b->context) return CL_INVALID_CONTEXT;
         auto plan = plan_transfer(b->size, b->size, offset, n);
         if ((!src && !dst) || blocking > CL_TRUE || !plan || !plan->direct) return CL_INVALID_VALUE;
+        if (!b->permitsHost(src != nullptr)) return CL_INVALID_OPERATION;
         if (auto error = dependencies(*q, count, list, out)) return error;
         return enqueue(q, out, src ? CL_COMMAND_WRITE_BUFFER : CL_COMMAND_READ_BUFFER, blocking, [&] {
             if (src) b->invalidate();
@@ -875,6 +1026,31 @@ cl_int clEnqueueMarkerWithWaitList(cl_command_queue q, cl_uint n, const cl_event
 cl_int clEnqueueBarrierWithWaitList(cl_command_queue q, cl_uint n, const cl_event* list, cl_event* out) {
     CL_CALL({"q",traceId(q)},{"n",n});
     return CL_RESULT(checkpoint(q,CL_COMMAND_BARRIER,n,list,out));
+}
+// All accepted buffers already live on this context's single WebGPU device.
+// No host mirror is made. A queue fence owns every view through completion.
+cl_int clEnqueueMigrateMemObjects(cl_command_queue queue, cl_uint count, const cl_mem* objects,
+                                  cl_mem_migration_flags flags, cl_uint n,
+                                  const cl_event* list, cl_event* out) {
+    CL_CALL({"q",traceId(queue)},{"count",count},{"flags",flags},{"n",n});
+    return CL_RESULT(invoke([&]() -> cl_int {
+        auto q=lookup(queue);
+        if (!q) return CL_INVALID_COMMAND_QUEUE;
+        constexpr cl_mem_migration_flags known=CL_MIGRATE_MEM_OBJECT_HOST|CL_MIGRATE_MEM_OBJECT_CONTENT_UNDEFINED;
+        if (!count || !objects || (flags & ~known)) return CL_INVALID_VALUE;
+        if (flags) return CL_INVALID_OPERATION; // host and discard outside this contract
+        std::vector<gpu::Binding> resident;
+        for (cl_uint i=0;i<count;++i) {
+            auto mem=lookup(objects[i]);
+            if (!mem) return CL_INVALID_MEM_OBJECT;
+            if (q->context!=mem->context) return CL_INVALID_CONTEXT;
+            resident.push_back({i,mem->buffer,mem->offset,mem->size});
+        }
+        if (auto err=dependencies(*q,n,list,out)) return err;
+        return enqueue(q,out,CL_COMMAND_MIGRATE_MEM_OBJECTS,false,[&]{
+            return gpu::checkpoint(std::move(resident));
+        });
+    }));
 }
 cl_int clEnqueueReadBufferRect(cl_command_queue q, cl_mem b, cl_bool blocking, const size_t* buffer,
                                const size_t* host, const size_t* region, size_t br, size_t bs,
@@ -1092,6 +1268,18 @@ cl_int clWaitForEvents(cl_uint n, const cl_event* list) {
         for (const auto& ticket : tickets)
             if (!gpu::wait(ticket)) ok = false;
         return ok ? CL_SUCCESS : CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+    }));
+}
+cl_int clSetEventCallback(cl_event handle, cl_int when,
+                          void (CL_CALLBACK *callback)(cl_event, cl_int, void*), void* data) {
+    CL_CALL({"handle", traceId(handle)}, {"when", when});
+    return CL_RESULT(invoke([&] {
+        auto event = lookup(handle);
+        if (!event) return CL_INVALID_EVENT;
+        if (!callback || (when != CL_COMPLETE && when != CL_RUNNING && when != CL_SUBMITTED))
+            return CL_INVALID_VALUE;
+        notifications.push_back({std::move(event), when, callback, data});
+        return CL_SUCCESS;
     }));
 }
 cl_int clGetEventInfo(cl_event handle, cl_event_info key, size_t n, void* out, size_t* actual) {

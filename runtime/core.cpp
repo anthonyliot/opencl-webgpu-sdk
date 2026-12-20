@@ -34,6 +34,38 @@ std::optional<Package> Registry::find(std::string_view source,std::string_view o
  for(const auto& p:entries_) if(p.source==source && p.options==options) return p;
  return std::nullopt;
 }
+std::optional<GroupPlan> GroupPlan::make(uint64_t items, uint64_t width,
+                                          const Limits& limits, uint64_t budget) {
+ if (!items || items > UINT32_MAX || !width || items%width || !budget || budget > UINT32_MAX) return {};
+ const Size local{width,1,1};
+ if (!dispatch(1,local,local,{},limits)) return {};
+ const uint64_t groups = items/width;
+ const uint64_t per = std::min(groups,limits.groups[0]);
+ if (1+(groups-1)/per > budget) return {};
+ return GroupPlan(uint32_t(groups),uint32_t(width),uint32_t(per));
+}
+
+std::optional<GroupSlice> GroupPlan::at(uint64_t index) const {
+ if (index >= count()) return {};
+ // Index is at most floor((groups-1)/perSlice). Both products below
+ // are bounded by the logical item count already checked against UINT32_MAX.
+ const uint32_t base = uint32_t(index)*perSlice_;
+ const uint32_t n = std::min(perSlice_,groups_-base);
+ return GroupSlice{base,base*width_,n,n*width_};
+}
+
+std::optional<LogicalInvocation> GroupPlan::reconstruct(uint64_t index, GroupSlice slice,
+                                                         uint64_t group, uint64_t lane) const {
+ const auto expected = at(index);
+ if (!expected || slice != *expected || group >= slice.groups || lane >= width_) return {};
+ // The canonical slice lies wholly inside the logical range. In particular
+ // group*width + lane < slice.items, and the last slice ends at globalSize.
+ const uint32_t local = uint32_t(lane);
+ const uint32_t physical = uint32_t(group)*width_ + local;
+ return LogicalInvocation{slice.firstItem + physical, slice.firstGroup + uint32_t(group), local,
+                          groups_*width_, groups_, width_};
+}
+
 std::optional<Size> dispatch(unsigned dims, Size g, Size l, Size o, Limits lim) {
  if(dims<1 || dims>3) return {};
  Size result{1,1,1}; uint64_t product=1;

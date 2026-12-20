@@ -29,7 +29,7 @@ const zip=kit?.zip??'build/emdawn/ports/emdawnwebgpu.'+dawn.version.split('.').a
 assert.equal(createHash('sha512').update(fs.readFileSync(zip)).digest('hex'),dawn.archiveSHA512);
 const run=(cmd,...args)=>{
   console.log(cmd,...args);
-  execFileSync(cmd,args,{env,stdio:'inherit',timeout:180000});
+  execFileSync(cmd,args,{env,stdio:'inherit',timeout:cmd==='cargo'?600000:180000});
 };
 const installed={};
 const copy=(file,to)=>{

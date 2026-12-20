@@ -106,6 +106,7 @@ void fail(const char* stage, StringView reason = {}) {
 #endif
     pending.clear();
     fences.clear();
+    notifyEvents();
     CL_LOG(ERROR, "failure", stage);
     const std::string_view text = reason;
     EM_ASM({
@@ -158,6 +159,7 @@ void progress() {
         CL_COMMAND(ASYNC, "complete", "command", c);
         pending.pop_front();
     }
+    notifyEvents();
 }
 
 Ticket begin() {
@@ -452,9 +454,11 @@ Storage allocate(size_t n, const void* initial) {
 
 // All accepted logical queues issue to one FIFO. A queue-work-done fence
 // also waits for earlier host copies through ordered publication in progress().
-Ticket checkpoint() {
+Ticket checkpoint(std::vector<Binding> resident) {
     if (!flush()) return {};
-    return submit(begin());
+    auto c=begin();
+    c->resources=std::move(resident);
+    return submit(c);
 }
 
 Ticket rectangular(Storage src, Storage dst, Rect from, Rect to, const void* input, void* output) {

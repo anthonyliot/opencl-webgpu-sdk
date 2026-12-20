@@ -1,6 +1,14 @@
-# OpenCL-WebGPU 0.4.0-alpha.3
+# OpenCL-WebGPU 0.4.0-alpha.4
 
 Build a small OpenCL C or C++ application for a WebGPU browser with upstream Emscripten. The same application can use native OpenCL on the desktop. This experimental source kit has a [bounded API](API.md) and makes no OpenCL conformance claim.
+
+## Entry point and upgrade notes
+
+**Use `int main(int argc, char **argv)` for returning C and C++ hosts.** The generated registry invokes this signature. A zero-parameter C main can link with a WebAssembly function-signature warning and trap before the first GPU call. Treat that warning as a build failure. Keep the exact source bytes and options paired with their generated registry.
+
+For an upgrade from the previous preview, use a new installation directory and reconfigure each application in a fresh build directory. Rebuild the final JS and Wasm pair. Existing archive and source hashes remain valid only for their original release. Keep the old installation for rollback. An installed kit can move as a unit with its sdk, cache and ports directories. Set EM_CACHE, EM_PORTS and OpenCL_DIR to the new paths. Keep the verified Emscripten and external compiler installations available.
+
+The host-access test records an Apple native implementation accepting mutually exclusive host-access flag pairs. The port rejects those combinations. Treat negative argument cases as API checks, not cross-platform numerical comparisons. The precompiled Wasm test suite targets Apple Silicon. A different browser using the same GPU does not establish independent GPU coverage.
 
 ## Platform and installation
 
@@ -39,3 +47,11 @@ Use POLICY buffers-v1 for a checked OpenCL C 1.2 subset. The usual options strin
 Use disjoint buffers with room for every launched lane, zero offset, a divisible global range and declared workgroup variants. Keep nonblocking transfer storage alive until completion. Serialize Asyncify calls and drain the in-order queue before releasing handles. This SDK retains the eager backend. No general image, GL-sharing or out-of-order queue support.
 
 Copyright © 2026 Anthony Liot. [MIT](LICENSE) applies to project-authored files. Review all linked code and kernel rights before redistributing an application.
+
+## Additional behavior in this preview
+
+The [API matrix](API.md) covers 88 OpenCL 1.2 declarations. This preview supports 31 within scope, restricts 29, explicitly refuses three and omits 25. Buffer host-access flags constrain transfers even if the kernel may read and write. Parent restrictions follow sub-buffers. Queue barriers and markers remain in-order. Image discovery reports zero formats. No image operations are enabled. Some Apple native drivers report a single-work-item task as an NDRange event. This port preserves the task command type.
+
+The [host-access example](samples/consumers/host-access/CMakeLists.txt) uses both C and C++ bindings. For native builds supply CLHPP_INCLUDE_DIR pointing to the installed SDK include directory. The [slices example](samples/consumers/slices/CMakeLists.txt) supplies its own unsigned base argument and dispatches separate, checked ranges of eight-lane workgroups. It validates 524,304 logical IDs over three commands and checks a near-32-bit-limit case. Only the application knows how to interpret its base. Global offsets and transparent partitioning remain disabled. Do not assume that splitting preserves other built-ins or synchronization.
+
+Use a fresh installation directory and a fresh build directory when upgrading. Do not mix archives and caches from different versions. The default wait deadline policy remains unchanged.

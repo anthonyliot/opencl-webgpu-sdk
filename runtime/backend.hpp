@@ -28,7 +28,7 @@ const Capabilities& capabilities();
 std::vector<Executable> compile(const Package&, std::string& log);
 Storage allocate(size_t bytes, const void* initial);
 
-Ticket checkpoint();
+Ticket checkpoint(std::vector<Binding> resident = {});
 Ticket rectangular(Storage src, Storage dst, Rect from, Rect to, const void* input, void* output);
 Ticket write(Storage, size_t offset, size_t bytes, const void* source);
 // src is null for fills. Public calls have already checked byte ranges and overlap.
@@ -44,6 +44,8 @@ bool flush() noexcept;
 uint64_t serialOf(const Ticket&);
 #endif
 EventState status(const Ticket&);
+// After ordered publication or cancellation. Delivery waits for the API owner.
+void notifyEvents() noexcept;
 void abortSubmission() noexcept;
 
 // Wait callbacks can outlive a throwing WaitAny. Revoke the pending work
