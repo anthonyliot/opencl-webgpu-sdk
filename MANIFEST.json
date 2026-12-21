@@ -1,6 +1,6 @@
 {
-  "name": "opencl-webgpu-0.4.0-alpha.4-sdk-source",
-  "version": "0.4.0-alpha.4",
+  "name": "opencl-webgpu-0.4.0-alpha.5-sdk-source",
+  "version": "0.4.0-alpha.5",
   "host": "darwin-arm64",
   "author": "Anthony Liot",
   "files": {
@@ -37,7 +37,7 @@
       "terms": "MIT"
     },
     "runtime/opencl.cpp": {
-      "sha256": "4bd953d04eabe9aa3a381b84b1ab9942f5c87d92f60fa876d715c91ab8a2c081",
+      "sha256": "99ae090dfedada6e5ee7d0927d22ba74d54cbadb30dd4952bbd2e61191411255",
       "terms": "MIT"
     },
     "runtime/opencl.hpp": {
@@ -229,19 +229,19 @@
       "terms": "MIT"
     },
     "docs/SDK_TOOLCHAIN.md": {
-      "sha256": "5fa96452609838ae69be0bca1e8cd0e2dfc24bafceb97848233cb038f019b8bc",
+      "sha256": "21e6b229b4bbcef642f7a34b12592992811fb44db2d221bc29f282a9f83501bf",
       "terms": "MIT"
     },
     "README.md": {
-      "sha256": "98c26b2aad73a5dc03d469f48e48c928ca7c635832fd371c972017374e428394",
+      "sha256": "0c3463f8e3f2dba0fee94180669bcd2ab9d3d21b21dbceab4afe1ff4ab14d8c2",
       "terms": "MIT"
     },
     "API.md": {
-      "sha256": "b11235d0fdca67929563a1ecb552d0096c119564d8cc7f81cc987cbe8bb3e641",
+      "sha256": "9f80542b883cb48dc7655bd6ed23da8806784256e6decbbc87fd931b9e08cc3b",
       "terms": "MIT"
     },
     "tools/sdk-inputs.mjs": {
-      "sha256": "2bd8fd505357ad7823a6a98cae5f3c4713b466f94d07ef34b4fa238d555f3d15",
+      "sha256": "1cf37e9f5577647e067803e1c3dad2210da082582008e0aaeb4651426fa034e0",
       "terms": "MIT"
     },
     "tools/install-port.mjs": {
@@ -274,6 +274,18 @@
     },
     "samples/consumers/host-access/CMakeLists.txt": {
       "sha256": "0b67f477392b097ccf6abaf74acc1b88fe99ea9f838cbea3c3e370f3eb55b60a",
+      "terms": "MIT"
+    },
+    "samples/consumers/extension-discovery/CMakeLists.txt": {
+      "sha256": "e08b658ca7baeba5634a1a4a36aebcadf0c91b675c81d5d70a11a1a1a6e0bb12",
+      "terms": "MIT"
+    },
+    "samples/consumers/extension-discovery/main.c": {
+      "sha256": "682f3e0181c0d81d904952190c7cdda3a1522d5c0c0436c40b25c57455fce90e",
+      "terms": "MIT"
+    },
+    "samples/consumers/extension-discovery/binding.cpp": {
+      "sha256": "04f27c1ee5c57005d65089c9f9a3a6c7d6bfa9d78a0188e9594ad1c830a7652c",
       "terms": "MIT"
     }
   }

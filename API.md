@@ -1,10 +1,10 @@
-# OpenCL 1.2 host entry points in 0.4.0-alpha.4
+# OpenCL 1.2 host entry points in 0.4.0-alpha.5
 
 Supported means qualified within the [documented subset](README.md). Restricted calls have a partial contract. Rejected calls are explicit refusal stubs. Unimplemented calls have no linked definition.
 
 | Classification | C symbols | Behavior |
 |---|---|---|
-| Restricted | clGetPlatformIDs clGetPlatformInfo clGetDeviceIDs clGetDeviceInfo | One platform, one available WebGPU device. GPU/default enumeration, selected identifiers and limit queries. No CPU adapter fallback. No image, compiler or linker availability. |
+| Restricted | clGetPlatformIDs clGetPlatformInfo clGetDeviceIDs clGetDeviceInfo | One platform, one available WebGPU device. GPU/default enumeration, selected identifiers and limit queries. Root parent, reference count, unavailable partitioning, empty built-in kernel and extension lists. No CPU adapter fallback, image support, compiler or linker availability. |
 | Supported | clRetainDevice clReleaseDevice | Validate the singleton root device. |
 | Restricted | clCreateContext clCreateContextFromType | Single selected device, platform property or no properties. No notification callback. |
 | Supported | clGetContextInfo | All four context queries. Explicit property list snapshot, null inputs, reference count, actual device and count. |
@@ -46,4 +46,4 @@ Supported means qualified within the [documented subset](README.md). Restricted 
 | Supported | clEnqueueMarkerWithWaitList clEnqueueBarrierWithWaitList | In-order queues sharing a FIFO. Empty and explicit lists, optional output event, no user events or device timestamps. |
 | Supported | clEnqueueMarker clEnqueueBarrier clEnqueueWaitForEvents | Original queue commands. One physical FIFO, marker requires an event output, wait requires a nonempty list, no user events. |
 | Unimplemented | clEnqueueNativeKernel | No host kernel. |
-| Unimplemented | clGetExtensionFunctionAddress clGetExtensionFunctionAddressForPlatform | No extension loader. |
+| Supported | clGetExtensionFunctionAddress clGetExtensionFunctionAddressForPlatform | Empty extension catalog. Neither lookup exposes core symbols, browser imports or application kernels. No extension addresses available. |

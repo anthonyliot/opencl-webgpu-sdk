@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <list>
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <type_traits>
@@ -121,6 +122,26 @@ struct _cl_platform_id {
 } platform;
 struct _cl_device_id {
 } device;
+namespace {
+// The single platform and its one root device expose the same, empty
+// extension set. Resolve only explicitly registered extension entry points.
+// Never search the process, the Wasm export table or the AOT kernel registry.
+struct ExtensionDirectory {
+    struct Entry {
+        std::string_view symbol;
+        void* address;
+    };
+    const char* names;
+    std::span<const Entry> functions;
+    void* find(cl_platform_id owner, const char* name) const noexcept {
+        if (owner != &platform || !name) return nullptr;
+        for (const auto& entry : functions)
+            if (entry.symbol == name) return entry.address;
+        return nullptr;
+    }
+};
+constexpr ExtensionDirectory extensions{"", {}};
+} // namespace
 struct _cl_context : Object<_cl_context> {
     // NULL, an explicit terminator, or the sole supported platform pair.
     std::array<cl_context_properties, 3> properties{};
@@ -324,10 +345,18 @@ cl_int clGetPlatformInfo(cl_platform_id id, cl_platform_info key, size_t n, void
     case CL_PLATFORM_VERSION:
         return CL_RESULT(info.text("Experimental OpenCL C API subset (AOT)"));
     case CL_PLATFORM_EXTENSIONS:
-        return CL_RESULT(info.text(""));
+        return CL_RESULT(info.text(extensions.names));
     default:
         return CL_RESULT(CL_INVALID_VALUE);
     }
+}
+void* clGetExtensionFunctionAddressForPlatform(cl_platform_id id, const char* name) {
+    CL_CALL({"platform", id == &platform}, {"named", name != nullptr});
+    return extensions.find(id, name);
+}
+void* clGetExtensionFunctionAddress(const char* name) {
+    CL_CALL({"named", name != nullptr});
+    return extensions.find(&platform, name);
 }
 cl_int clGetDeviceIDs(cl_platform_id id, cl_device_type type, cl_uint n, cl_device_id* ids, cl_uint* count) {
     CL_CALL({"type", type}, {"n", n});
@@ -365,7 +394,22 @@ cl_int clGetDeviceInfo(cl_device_id id, cl_device_info key, size_t n, void* out,
     case CL_DEVICE_VERSION:
         return CL_RESULT(info.text("Experimental OpenCL C API subset (AOT)"));
     case CL_DEVICE_EXTENSIONS:
+        return CL_RESULT(info.text(extensions.names));
+    case CL_DEVICE_BUILT_IN_KERNELS:
         return CL_RESULT(info.text(""));
+    // This root is never partitioned. List-valued queries use a single
+    // terminating property with the ABI's actual property width.
+    case CL_DEVICE_PARENT_DEVICE:
+        return CL_RESULT(info.value<cl_device_id>(nullptr));
+    case CL_DEVICE_REFERENCE_COUNT:
+        return CL_RESULT(info.value<cl_uint>(1));
+    case CL_DEVICE_PARTITION_MAX_SUB_DEVICES:
+        return CL_RESULT(info.value<cl_uint>(0));
+    case CL_DEVICE_PARTITION_AFFINITY_DOMAIN:
+        return CL_RESULT(info.value<cl_device_affinity_domain>(0));
+    case CL_DEVICE_PARTITION_PROPERTIES:
+    case CL_DEVICE_PARTITION_TYPE:
+        return CL_RESULT(info.value<cl_device_partition_property>(0));
     case CL_DEVICE_AVAILABLE:
         return CL_RESULT(info.value<cl_bool>(gpu::available()));
     case CL_DEVICE_COMPILER_AVAILABLE:

@@ -1,4 +1,4 @@
-# OpenCL-WebGPU 0.4.0-alpha.4
+# OpenCL-WebGPU 0.4.0-alpha.5
 
 Build a small OpenCL C or C++ application for a WebGPU browser with upstream Emscripten. The same application can use native OpenCL on the desktop. This experimental source kit has a [bounded API](API.md) and makes no OpenCL conformance claim.
 
@@ -48,9 +48,33 @@ Use disjoint buffers with room for every launched lane, zero offset, a divisible
 
 Copyright © 2026 Anthony Liot. [MIT](LICENSE) applies to project-authored files. Review all linked code and kernel rights before redistributing an application.
 
+## What changed in alpha.5
+
+Applications can now call `clGetExtensionFunctionAddressForPlatform` and the deprecated `clGetExtensionFunctionAddress`. The extension list is empty, so both return null. This lets a portable program check an optional feature and continue with its buffer path. Link core functions directly. No GL sharing, extension implementation, dynamic loader or additional kernel admission is enabled.
+
+Seven additional `clGetDeviceInfo` selectors describe the single root device. Its parent is null and its reference count is one. There are no built-in kernels, supported partition types, sub-devices or affinity domains. The two partition property lists each contain one zero terminator. AOT programs belong to the application registry.
+
+On the tested Apple M1 Max, native OpenCL reported success and eight bytes for `CL_DEVICE_PARENT_DEVICE` while leaving a nonzero destination unchanged. The [C and C++ discovery example](samples/consumers/extension-discovery/main.c) records this difference and verifies all 64 transferred words before shutdown. The WebGPU port explicitly writes the null value.
+
+With the prerequisites and environment from the installation section, run the discovery example from the extracted root.
+
+```sh
+cmake -G Ninja -S samples/consumers/extension-discovery -B "$WORK/query-native" -DCLHPP_INCLUDE_DIR="$WORK/kit/sdk/include"
+cmake --build "$WORK/query-native"
+"$WORK/query-native/probe"
+emcmake cmake -G Ninja -S samples/consumers/extension-discovery -B "$WORK/query-web" -DOpenCL_DIR="$WORK/kit/sdk/lib/cmake/OpenCL"
+cmake --build "$WORK/query-web"
+printf '%s\n' '<!doctype html><pre id="log"></pre><script>const write=x=>document.getElementById("log").textContent+=x+"\n";var Module={print:write,printErr:write,onAbort:write}</script><script src="probe.js"></script>' > "$WORK/query-web/index.html"
+python3 -m http.server 8001 --bind 127.0.0.1 --directory "$WORK/query-web"
+```
+
+Open http://127.0.0.1:8001/ in a hardware WebGPU browser. Expect `PASS C and CLHPP extension discovery, root metadata and 64 buffer words`. The transfer-only build needs no kernel package.
+
+**Keep linked debug builds local.** The Emdawn translation unit can embed its build-machine path in debug Wasm. Moving the installation can change the linked debug output. This source release contains no built binaries. The eager queue, wait behavior and requirement for explicit slicing remain unchanged.
+
 ## Additional behavior in this preview
 
-The [API matrix](API.md) covers 88 OpenCL 1.2 declarations. This preview supports 31 within scope, restricts 29, explicitly refuses three and omits 25. Buffer host-access flags constrain transfers even if the kernel may read and write. Parent restrictions follow sub-buffers. Queue barriers and markers remain in-order. Image discovery reports zero formats. No image operations are enabled. Some Apple native drivers report a single-work-item task as an NDRange event. This port preserves the task command type.
+The [API matrix](API.md) covers 88 OpenCL 1.2 declarations. This preview supports 33 within scope, restricts 29, explicitly refuses three and omits 23. Buffer host-access flags constrain transfers even if the kernel may read and write. Parent restrictions follow sub-buffers. Queue barriers and markers remain in-order. Image discovery reports zero formats. No image operations are enabled. Some Apple native drivers report a single-work-item task as an NDRange event. This port preserves the task command type.
 
 The [host-access example](samples/consumers/host-access/CMakeLists.txt) uses both C and C++ bindings. For native builds supply CLHPP_INCLUDE_DIR pointing to the installed SDK include directory. The [slices example](samples/consumers/slices/CMakeLists.txt) supplies its own unsigned base argument and dispatches separate, checked ranges of eight-lane workgroups. It validates 524,304 logical IDs over three commands and checks a near-32-bit-limit case. Only the application knows how to interpret its base. Global offsets and transparent partitioning remain disabled. Do not assume that splitting preserves other built-ins or synchronization.
 
