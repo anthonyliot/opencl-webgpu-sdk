@@ -1,10 +1,12 @@
 #include <CL/cl.h>
+#include "idle.hpp"
 #include "backend.hpp"
 #include "trace.hpp"
 #include "opencl.hpp"
 #include "upload.hpp"
 #include <algorithm>
 #include <list>
+#include <functional>
 #include <cstring>
 #include <string_view>
 #include <unordered_map>
@@ -71,7 +73,10 @@ template <class T> cl_int release(T* handle, cl_int error) {
     if constexpr (std::is_same_v<T, _cl_command_queue>)
         if (object->references == 1) gpu::flush();
 #endif
-    if (!--object->references) object->application.reset();
+    if (!--object->references) {
+        if constexpr (std::is_same_v<T,_cl_mem>) object->abandon();
+        object->application.reset();
+    }
     CL_LOG(API, "release", "handle", {"id", object->id}, {"refs", object->references});
     return CL_SUCCESS;
 }
@@ -150,6 +155,8 @@ struct _cl_context : Object<_cl_context> {
 struct _cl_command_queue : Object<_cl_command_queue> {
     std::shared_ptr<_cl_context> context;
     gpu::Ticket tail;
+    std::weak_ptr<_cl_event> held;
+    bool rejected=false;
 };
 // Each view gets a separate lifetime even when two handles share storage.
 // Commands retain the aliasing Storage pointer, never the public handle.
@@ -169,6 +176,63 @@ struct MemoryRetirement {
             it->notify(token, it->data);
         busy = previous;
     }
+};
+// Private staging experiment. A command's aliasing Storage owns the lease
+// as well as the original (possibly child) allocation. Keeping the ticket in
+// a distinct object avoids a ticket -> owner -> ticket cycle.
+struct MapBytes {
+    gpu::Storage storage;
+    std::unique_ptr<std::byte[]> data;
+    void* aligned;
+    // The module has one non-reentrant owner. Track the actual lease,
+    // including a command retaining it after the application releases a view.
+    inline static MapBytes* first=nullptr;
+    MapBytes *before=nullptr, *after=nullptr;
+    size_t capacity;
+    MapBytes(const MapBytes&)=delete;
+    MapBytes& operator=(const MapBytes&)=delete;
+    static bool overlaps(uintptr_t address, size_t n) {
+        for (auto p=first;p;p=p->after) {
+            const auto start=reinterpret_cast<uintptr_t>(p->aligned);
+            if (address<start ? start-address<n : address-start<p->capacity) return true;
+        }
+        return false;
+    }
+    static bool overlaps(const void* host, const Rect& r) {
+        if (!first) return false;
+        // plan_rect has checked the complete host range, including pitch.
+        const auto base=reinterpret_cast<uintptr_t>(host);
+        for (size_t i=0;i<r.rows;++i)
+            if (overlaps(base+r.at(i),r.width)) return true;
+        return false;
+    }
+    MapBytes(gpu::Storage target, size_t length) : storage(std::move(target)) {
+        constexpr size_t padding = gpu::bindingAlignment - 1;
+        if (length > SIZE_MAX - padding) throw std::bad_alloc{};
+        size_t available = length + padding;
+        data = std::make_unique<std::byte[]>(available);
+        void* start = data.get();
+        aligned = std::align(gpu::bindingAlignment, length, start, available);
+        if (!aligned) throw std::bad_alloc{};
+        capacity=length;
+        after=first;
+        if (after) after->before=this;
+        first=this;
+    }
+    ~MapBytes() {
+        if (before) before->after=after;
+        else first=after;
+        if (after) after->before=before;
+    }
+};
+struct Window {
+    cl_mem view;
+    size_t begin, size;
+    bool writes;
+    std::shared_ptr<MapBytes> bytes;
+    gpu::Ticket ready;
+    std::shared_ptr<_cl_event> gate{};
+    bool unmapping = false;
 };
 struct _cl_mem : Object<_cl_mem> {
     std::shared_ptr<_cl_context> context;
@@ -191,12 +255,44 @@ struct _cl_mem : Object<_cl_mem> {
     }
     std::shared_ptr<_cl_mem> parent;
     size_t offset = 0;
+    // The root indexes all its views by absolute byte offsets. The view
+    // pointer is compared only for identity and is never dereferenced.
+    std::list<Window> active;
+    auto& windows() { return parent ? parent->active : active; }
+    void abandon() {
+        // A child can outlive the last application reference to its root.
+        // Invalidate only this owner's outstanding leases. Read tickets keep
+        // their destinations alive even if the last view has gone away.
+        windows().remove_if([this](const Window& w) { return w.view == this && !w.gate; });
+    }
+    ~_cl_mem() { abandon(); }
+    cl_uint maps() {
+        auto& all = windows();
+        return static_cast<cl_uint>(std::count_if(all.begin(), all.end(),
+                                                 [this](const Window& w){ return w.view == this && !w.unmapping; }));
+    }
+    // All callers pass validated absolute ranges. Never add two sizes
+    // to compare the end of a region with the start of its neighbor.
+    bool mapped(size_t first, size_t n, bool writing) {
+        for (const Window& w : windows()) {
+            if (!writing && !w.writes) continue;
+            if (first < w.begin ? w.begin - first < n : first - w.begin < w.size) return true;
+        }
+        return false;
+    }
+    bool mapped(const Rect& r, bool writing) {
+        if (!windows().empty()) {
+            for (size_t i=0; i<r.rows; ++i) if (mapped(r.at(i),r.width,writing)) return true;
+        }
+        return false;
+    }
     // Only complete root allocations can carry an observation. A mutation
     // through any view retires it before encoding can affect shared bytes.
     std::weak_ptr<const void> upload;
     void invalidate() { (parent ? parent.get() : this)->upload.reset(); }
 };
 
+namespace { bool reserved(cl_mem); }
 std::optional<Upload> Upload::replace(cl_command_queue queue, cl_mem handle,
                                       std::span<const std::byte> bytes) {
     auto b = lookup(handle);
@@ -204,6 +300,7 @@ std::optional<Upload> Upload::replace(cl_command_queue queue, cl_mem handle,
     // A failed replacement must not leave its predecessor usable. Make a
     // unique copy even for identical contents, before any Asyncify suspension.
     b->upload.reset();
+    if (reserved(handle)) return {};
     if (bytes.size() != b->size) return {};
     Upload copy(bytes);
     if (!copy.write(queue, handle)) return {};
@@ -212,7 +309,7 @@ std::optional<Upload> Upload::replace(cl_command_queue queue, cl_mem handle,
 
 bool Upload::write(cl_command_queue queue, cl_mem handle) const {
     auto b = lookup(handle);
-    if (busy || !b || b->parent || !b->references || image->size() != b->size) return false;
+    if (busy || !b || b->parent || !b->references || reserved(handle) || image->size() != b->size) return false;
     if (clEnqueueWriteBuffer(queue, handle, CL_TRUE, 0, image->size(), image->data(),
                              0, nullptr, nullptr) != CL_SUCCESS || !gpu::available()) return false;
     b->upload = image;
@@ -221,7 +318,7 @@ bool Upload::write(cl_command_queue queue, cl_mem handle) const {
 
 bool Upload::current(cl_mem handle) const {
     auto b = lookup(handle);
-    return !busy && image && b && b->references && b->upload.lock() == image && gpu::available();
+    return !busy && image && b && b->references && !reserved(handle) && b->upload.lock() == image && gpu::available();
 }
 struct _cl_program : Object<_cl_program> {
     std::shared_ptr<_cl_context> context;
@@ -262,9 +359,200 @@ struct _cl_event : Object<_cl_event> {
     std::shared_ptr<_cl_command_queue> queue;
     gpu::Ticket ticket;
     cl_command_type type;
+    cl_int phase=CL_QUEUED;
+    bool hostBlocked=false;
+    bool reservedOrder=false;
+    std::shared_ptr<_cl_context> host;
 };
 
 namespace {
+using Signal = std::shared_ptr<_cl_event>;
+cl_int observed(const Signal& e) {
+    if (!e->ticket) return e->phase;
+    switch (gpu::status(e->ticket)) {
+    case EventState::failed: return CL_OUT_OF_RESOURCES;
+    case EventState::complete: return CL_COMPLETE;
+    case EventState::running: return CL_RUNNING;
+    case EventState::queued: return CL_QUEUED;
+    default: return CL_SUBMITTED;
+    }
+}
+std::shared_ptr<_cl_context> contextOf(const Signal& e) {
+    return e->queue ? e->queue->context : e->host;
+}
+// Private trial. Every node only depends on older nodes in a monotonic
+// admission list. Queue tails are weak so early release cannot form a cycle.
+struct Pending {
+    Signal event;
+    std::vector<Signal> dependencies;
+    gpu::Ticket predecessor;
+    std::shared_ptr<_cl_mem> modified, source, view;
+    std::shared_ptr<MapBytes> lease;
+    std::function<gpu::Ticket()> submit;
+};
+constexpr size_t window = 64;
+std::list<Pending> pending;
+bool reserved(cl_mem root) {
+    for (const auto& node : pending)
+        if (node.modified.get() == root) return true;
+    return false;
+}
+// Unsubmitted transfers on another queue are not ordered by the GPU FIFO.
+// Conservatively reserve the whole allocation until submission unless the
+// map explicitly waits on that command. Windows themselves use byte ranges.
+bool conflicts(const _cl_command_queue& q, const _cl_mem& b, bool writes,
+               cl_uint count, const cl_event* list) {
+    const auto* root=b.parent ? b.parent.get() : &b;
+    for (const auto& p : pending) {
+        if (p.event->queue.get()==&q || p.event->ticket || p.lease) continue;
+        if (p.modified.get()!=root && (!writes || p.source.get()!=root)) continue;
+        if (!count || std::find(list,list+count,p.event.get())==list+count) return true;
+    }
+    return false;
+}
+bool holding(const _cl_command_queue& queue) {
+    const auto tail = queue.held.lock();
+    // Once submitted, the physical FIFO orders further commands. The
+    // pending node still owns its lease through terminal completion.
+    return tail && !tail->ticket && observed(tail) > CL_COMPLETE;
+}
+bool needsOwner(const Signal& e) {
+    return e->host ? e->phase > CL_COMPLETE : !e->ticket && e->hostBlocked;
+}
+
+// Only an owned explicit entry may submit. No driver callback may enter
+// WebGPU, wait, resume Asyncify, or signal an event. Topological order
+// propagates failures without depending on wait-list order.
+void progress(bool issue) noexcept {
+    for (auto it = pending.begin(); it != pending.end();) {
+        auto& p = *it;
+        auto& e = p.event;
+        if (!e->ticket) {
+            bool running = false, failed = false;
+            e->hostBlocked = false;
+            for (const auto& dep : p.dependencies) {
+                const auto value = observed(dep);
+                failed |= value < CL_COMPLETE;
+                running |= value > CL_COMPLETE;
+                e->hostBlocked |= needsOwner(dep);
+            }
+            if (p.predecessor) {
+                auto state = gpu::status(p.predecessor);
+                failed |= state == EventState::failed;
+                running |= state != EventState::complete;
+            }
+            if (failed) e->phase = CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+            else if (!gpu::available()) e->phase = CL_OUT_OF_RESOURCES;
+            else if (issue && !running) {
+                try {
+                    e->ticket = p.submit();
+                    if (!e->ticket) {
+                        e->phase = CL_OUT_OF_RESOURCES;
+                        gpu::abortSubmission();
+                    } else e->queue->tail = e->ticket;
+                } catch (...) {
+                    e->phase = CL_OUT_OF_RESOURCES;
+                    gpu::abortSubmission();
+                }
+            }
+        }
+        const auto code = observed(e);
+        if (code > CL_COMPLETE) { ++it; continue; }
+        if (code < CL_COMPLETE) e->queue->rejected = true;
+        if (e == e->queue->held.lock()) {
+            // A later host wait can fail before an earlier command becomes
+            // runnable. Never lose the queue's surviving prefix in that case.
+            e->queue->held.reset();
+            if (code<CL_COMPLETE)
+                for (auto prior=pending.begin(); prior!=it; ++prior)
+                    if (prior->event->queue==e->queue) e->queue->held=prior->event;
+        }
+        // Match the exact reservation, never just an address, queue or offset.
+        if (p.lease) {
+            auto& all=p.view->windows();
+            auto w=std::find_if(all.begin(),all.end(),[&](const Window& item) {
+                return item.view==p.view.get() && item.bytes==p.lease && item.gate==e;
+            });
+            if (w!=all.end()) {
+                if (code<CL_COMPLETE || w->unmapping || !p.view->references) all.erase(w);
+                else { w->ready=e->ticket; w->gate.reset(); }
+            }
+        }
+        e->hostBlocked = false;
+        it = pending.erase(it);
+    }
+}
+
+// Wait only on submitted ancestors of this request. Payload ownership is
+// released when progress observes terminal completion. No hidden busy loop.
+gpu::Ticket readyAncestor(const Signal& target) {
+    if (target->ticket) return target->ticket;
+    for (const auto& p : pending) if (p.event == target) {
+        if (p.predecessor && gpu::status(p.predecessor) != EventState::complete) return p.predecessor;
+        for (const auto& dep : p.dependencies)
+            if (observed(dep) > CL_COMPLETE) return readyAncestor(dep);
+    }
+    return {};
+}
+cl_int drive(const Signal& event) {
+    // Per node: a predecessor ticket, up to window distinct external
+    // tickets and one submission. A successful wait retires at least one.
+    for (size_t i=0; i<window*(window+2)+1; ++i) {
+        progress(true);
+        if (observed(event) < CL_COMPLETE) return CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+        if (observed(event) == CL_COMPLETE) return CL_SUCCESS;
+        if (needsOwner(event)) return CL_INVALID_OPERATION;
+        auto t = readyAncestor(event);
+        if (!t) return CL_INVALID_OPERATION;
+        if (!gpu::wait(t) || gpu::status(t)!=EventState::complete) {
+            gpu::abortSubmission();
+            progress(false);
+            return CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+        }
+    }
+    return CL_OUT_OF_RESOURCES;
+}
+
+template <class Submit>
+cl_int reserve(std::shared_ptr<_cl_command_queue> q, cl_event* out, cl_command_type type,
+               cl_uint n, const cl_event* list, std::shared_ptr<_cl_mem> dst, Submit submit,
+               std::shared_ptr<_cl_mem> src={}, std::shared_ptr<_cl_mem> view={},
+               Window* lease=nullptr, std::list<Window>* staged=nullptr) {
+    if (n > window || pending.size() >= window) return CL_OUT_OF_RESOURCES;
+    auto e = std::make_shared<_cl_event>();
+    e->queue=q;
+    e->reservedOrder=true;
+    e->type=type;
+    std::list<Pending> reservation;
+    auto& p = reservation.emplace_back();
+    p.event=e;
+    p.submit=std::move(submit);
+    if (src) p.source=src->parent ? src->parent : src;
+    if (lease) { p.view=view; p.lease=lease->bytes; }
+    if (dst) p.modified=dst->parent ? dst->parent : dst;
+    auto capture = [&](const Signal& dep) {
+        if (std::find(p.dependencies.begin(),p.dependencies.end(),dep)==p.dependencies.end())
+            p.dependencies.push_back(dep);
+    };
+    // A direct command can now follow an issued deferred ticket. Its
+    // newer physical tail, not the old held node, orders the next reservation.
+    if (auto tail = q->held.lock(); tail && !tail->ticket) capture(tail);
+    else p.predecessor=q->tail;
+    for (cl_uint i=0;i<n;++i) capture(lookup(list[i]));
+    // Everything following handle registration is non-throwing.
+    if (out) *out = publish(e);
+    if (p.modified) p.modified->invalidate();
+    if (lease) {
+        lease->gate=e;
+        lease->unmapping=!staged;
+        if (staged) view->windows().splice(view->windows().end(),*staged);
+    }
+    q->held=e;
+    pending.splice(pending.end(),reservation);
+    progress(true);
+    return CL_SUCCESS;
+}
+
 struct Notification {
     std::shared_ptr<_cl_event> event;
     cl_int trigger;
@@ -274,24 +562,99 @@ struct Notification {
 std::list<Notification> notifications;
 }
 
-// One owner per Wasm instance. A subscription retains the ticket and queue
-// even if the caller releases its event before the read publishes. Complete
-// is also proof that running has passed, never a measured device start time.
-void clwebgpu::gpu::notifyEvents() noexcept {
-    if (busy || notifications.empty()) return;
-    busy = true;
-    for (auto it = notifications.begin(); it != notifications.end();) {
-        const auto state = status(it->event->ticket);
-        const bool ready = state == EventState::complete || state == EventState::failed ||
-            (state == EventState::submitted && it->trigger == CL_SUBMITTED) ||
-            (state == EventState::running && it->trigger != CL_COMPLETE);
-        if (!ready) { ++it; continue; }
-        auto entry = std::move(*it);
-        it = notifications.erase(it);
-        entry.callback(entry.event.get(), state == EventState::failed ? CL_OUT_OF_RESOURCES : entry.trigger,
-                       entry.data);
+namespace {
+// No payload, buffer, callback or queue pointer is captured by a wakeup.
+// A stale token remains invalid across shutdown and instance replacement.
+idle::Post poster=nullptr;
+idle::Token serial=0, outstanding=0;
+bool posting=false, paused=false, replaced=false;
+bool actionable() noexcept {
+    for (const auto& sub : notifications)
+        if (observed(sub.event)<=sub.trigger) return true;
+    for (const auto& p : pending) {
+        if (p.event->ticket) {
+            if (observed(p.event)<=CL_COMPLETE) return true;
+            continue;
+        }
+        if (!gpu::available()) return true;
+        bool ready=true;
+        for (const auto& e:p.dependencies) {
+            const auto phase=observed(e);
+            if (phase<CL_COMPLETE) return true;
+            if (phase>CL_COMPLETE) ready=false;
+        }
+        if (p.predecessor) {
+            const auto phase=gpu::status(p.predecessor);
+            if (phase==EventState::failed) return true;
+            if (phase!=EventState::complete) ready=false;
+        }
+        if (ready) return true;
     }
-    busy = false;
+    return false;
+}
+void request() noexcept {
+    if (!poster || paused || busy || outstanding || !actionable()) return;
+    // Never wrap or recycle a token. Exhaustion is fail-stop and private.
+    if (serial==UINT64_MAX) return;
+    outstanding=++serial;
+    busy=true; posting=true;
+    poster(outstanding);
+    posting=false; busy=false;
+}
+void deliver() noexcept {
+    for (auto it=notifications.begin();it!=notifications.end();) {
+        const auto code=observed(it->event);
+        if (code>it->trigger) { ++it; continue; }
+        auto entry=std::move(*it);
+        it=notifications.erase(it);
+        entry.callback(entry.event.get(),code<0?code:entry.trigger,entry.data);
+    }
+}
+}
+bool clwebgpu::idle::attach(Post fn) noexcept {
+    if (!fn || poster || busy || live || !pending.empty() || !notifications.empty()) return false;
+    poster=fn;
+    return true;
+}
+bool clwebgpu::idle::pause(bool value) noexcept {
+    if (!poster || busy) return false;
+    paused=value;
+    if (!paused) request();
+    return true;
+}
+namespace clwebgpu::idle {
+// Only after the owner has identified the exact timer/message that was
+// canceled. A single replacement is allowed between accepted turns.
+bool revokeAndPost(Token token) noexcept {
+    if (!token || token!=outstanding || !poster || posting || busy || paused ||
+        replaced || serial==UINT64_MAX || !actionable()) return false;
+    replaced=true;
+    outstanding=0;
+    request();
+    return outstanding!=0;
+}
+}
+bool clwebgpu::idle::run(Token token) noexcept {
+    if (!token || token!=outstanding || !poster || posting) return false;
+    outstanding=0;
+    // A dispatch while a wait owns the stack is consumed without work.
+    // The invoke guard requests a fresh turn after its stack is available.
+    if (busy || paused) return false;
+    replaced=false;
+    busy=true;
+    progress(true);
+    deliver();
+    busy=false;
+    request();
+    return true;
+}
+void clwebgpu::gpu::notifyEvents() noexcept {
+    if (busy || (notifications.empty() && pending.empty())) return;
+    if (poster) { request(); return; }
+    busy=true;
+    progress(false);
+    deliver();
+    busy=false;
 }
 
 bool clwebgpu::install(Package p) {
@@ -299,12 +662,31 @@ bool clwebgpu::install(Package p) {
 }
 bool clwebgpu::shutdown() {
     if (busy) return false;
+    if (poster) {
+        if (live || !pending.empty() || !notifications.empty()) return false;
+        if (!gpu::shutdown()) return false;
+        poster=nullptr;
+        paused=false;
+        replaced=false;
+        outstanding=0;
+        return true;
+    }
+    if (!pending.empty()) {
+        if (invoke([]() -> cl_int {
+            while (!pending.empty()) {
+                auto target=pending.front().event;
+                if (auto rc=drive(target)) return rc;
+            }
+            return CL_SUCCESS;
+        })) return false;
+    }
     // No application handle is required to keep an outstanding callback
     // alive. Drain its ticket before the last queue can retire.
     if (!notifications.empty()) {
         const auto result = invoke([] {
             try {
                 for (const auto& item : notifications) {
+                    if (!item.event->ticket) return CL_INVALID_OPERATION;
                     if (!gpu::wait(item.event->ticket)) {
                         gpu::abortSubmission();
                         return CL_OUT_OF_RESOURCES;
@@ -637,7 +1019,7 @@ cl_int clGetMemObjectInfo(cl_mem handle, cl_mem_info key, size_t n, void* out, s
     // COPY_HOST_PTR copies data without keeping a
     // host mapping. Internal staging maps are never application mappings.
     case CL_MEM_HOST_PTR: return CL_RESULT(info.value<void*>(nullptr));
-    case CL_MEM_MAP_COUNT: return CL_RESULT(info.value<cl_uint>(0));
+    case CL_MEM_MAP_COUNT: return CL_RESULT(info.value(b->maps()));
     case CL_MEM_ASSOCIATED_MEMOBJECT: return CL_RESULT(info.value<cl_mem>(b->parent.get()));
     case CL_MEM_OFFSET: return CL_RESULT(info.value<size_t>(b->offset));
     default: return CL_RESULT(CL_INVALID_VALUE);
@@ -926,23 +1308,74 @@ LIFETIME(CommandQueue, cl_command_queue, CL_INVALID_COMMAND_QUEUE)
 LIFETIME(MemObject, cl_mem, CL_INVALID_MEM_OBJECT)
 LIFETIME(Program, cl_program, CL_INVALID_PROGRAM)
 LIFETIME(Kernel, cl_kernel, CL_INVALID_KERNEL)
-LIFETIME(Event, cl_event, CL_INVALID_EVENT)
+cl_int clRetainEvent(cl_event e) {
+    CL_CALL();
+    return CL_RESULT(invoke([&] { return retain(e, CL_INVALID_EVENT); }));
+}
+cl_int clReleaseEvent(cl_event e) {
+    CL_CALL();
+    return CL_RESULT(invoke([&] {
+        // One owner. Refuse to strand dependants without a signaller.
+        auto v=lookup(e);
+        if (v && v->host && v->references==1 && v->phase>CL_COMPLETE && v.use_count()>2)
+            return CL_INVALID_OPERATION;
+        return release(e, CL_INVALID_EVENT);
+    }));
+}
+cl_event clCreateUserEvent(cl_context ctx, cl_int* err) {
+    CL_CALL();
+    return create<_cl_event>(err,[&](_cl_event& e) {
+        e.host=lookup(ctx);
+        if (!e.host) return CL_INVALID_CONTEXT;
+        e.type=CL_COMMAND_USER;
+        e.phase=CL_SUBMITTED;
+        return CL_SUCCESS;
+    });
+}
+cl_int clSetUserEventStatus(cl_event event, cl_int state) {
+    CL_CALL();
+    return CL_RESULT(invoke([&]() -> cl_int {
+        auto e=lookup(event);
+        if (!e || !e->host) return CL_INVALID_EVENT;
+        if (state>CL_COMPLETE) return CL_INVALID_VALUE;
+        if (e->phase<=CL_COMPLETE) return CL_INVALID_OPERATION;
+        e->phase=state;
+        if (!poster) progress(true);
+        return CL_SUCCESS;
+    }));
+}
 #undef LIFETIME
 }
 
 namespace {
 // All accepted dependencies already precede this command on the same physical
 // FIFO. Validation or device failures invalidate the entire pending suffix.
-cl_int dependencies(const _cl_command_queue& q, cl_uint n, const cl_event* list, cl_event* out) {
+cl_int dependencies(const _cl_command_queue& q, cl_uint n, const cl_event* list, cl_event* out, bool* defer=nullptr, bool blocking=false) {
     if (bool(n) != bool(list)) return CL_INVALID_EVENT_WAIT_LIST;
+    bool blocked=holding(q);
     for (cl_uint i = 0; i < n; ++i) {
         auto e = lookup(list[i]);
         if (!e || out == list + i) return CL_INVALID_EVENT_WAIT_LIST;
-        if (q.context != e->queue->context) return CL_INVALID_CONTEXT;
-        CL_TRACE(trace::emit("ASYNC", "dependency", "wait-list", trace::correlation(), gpu::serialOf(e->ticket),
+        if (q.context != contextOf(e)) return CL_INVALID_CONTEXT;
+        CL_TRACE(trace::emit("ASYNC", "dependency", "wait-list", trace::correlation(), e->ticket ? gpu::serialOf(e->ticket) : 0,
                              {{"event", e->id}}, 2));
-        if (gpu::status(e->ticket) == EventState::failed) return CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+        const auto code=observed(e);
+        if (code < CL_COMPLETE) return CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+        blocked |= code>CL_COMPLETE && (!e->ticket || e->hostBlocked);
     }
+    if (blocked && blocking) {
+        // Snapshot before progress can retire nodes or suspend the owner.
+        // Only drive submitted ancestors. Never wait on our own signaller.
+        std::vector<Signal> orders;
+        if (auto tail=q.held.lock()) orders.push_back(tail);
+        for (cl_uint i=0;i<n;++i) orders.push_back(lookup(list[i]));
+        progress(false);
+        for (const auto& e:orders) if (needsOwner(e)) return CL_INVALID_OPERATION;
+        for (const auto& e:orders) if (auto error=drive(e)) return error;
+        blocked=false;
+    }
+    if (blocked && !defer) return CL_INVALID_OPERATION;
+    if (defer) *defer=blocked;
     return gpu::available() ? CL_SUCCESS : CL_DEVICE_NOT_AVAILABLE;
 }
 template <class Submit>
@@ -986,12 +1419,14 @@ cl_int checkpoint(cl_command_queue queue, cl_command_type type, cl_uint n,
         // The original 1.0 functions have different null and count rules.
         if (form==Join::marker && !out) return CL_INVALID_VALUE;
         if (form==Join::wait && (!n || !list)) return CL_INVALID_VALUE;
-        if (auto err=dependencies(*q,n,list,out)) {
+        bool defer=false;
+        if (auto err=dependencies(*q,n,list,out,&defer)) {
             if (form==Join::wait && err==CL_INVALID_EVENT_WAIT_LIST) return CL_INVALID_EVENT;
             if (form!=Join::waitList && (err==CL_DEVICE_NOT_AVAILABLE ||
                 err==CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST)) return CL_OUT_OF_RESOURCES;
             return err;
         }
+        if (defer) return reserve(q,out,type,n,list,{},[]{return gpu::checkpoint();});
         return enqueue(q,out,type,false,[]{return gpu::checkpoint();});
     });
 }
@@ -1016,11 +1451,14 @@ cl_int rectangle(cl_command_type type, cl_command_queue queue, cl_mem source, cl
         if (!src||!dst||(a&&!src->aligned())||(b&&!dst->aligned())) return CL_INVALID_VALUE;
         if (a) src->offset += a->offset;
         if (b) dst->offset += b->offset;
+        if ((a && a->mapped(*src,false)) || (b && b->mapped(*dst,true))) return CL_INVALID_OPERATION;
         if (a && b && a->buffer==b->buffer) {
             if (src->pitch!=dst->pitch||src->slice!=dst->slice) return CL_INVALID_VALUE;
             if (intersects(*src,*dst)) return CL_MEM_COPY_OVERLAP;
         }
-        if (auto err=dependencies(*q,count,list,out)) return err;
+        if (!blocking && ((read && MapBytes::overlaps(output,*dst)) ||
+                          (write && MapBytes::overlaps(input,*src)))) return CL_INVALID_OPERATION;
+        if (auto err=dependencies(*q,count,list,out,nullptr,blocking)) return err;
         return enqueue(q,out,type,blocking,[&]{
             if (b) b->invalidate();
             return gpu::rectangular(a?a->buffer:nullptr,b?b->buffer:nullptr,*src,*dst,input,output);
@@ -1038,8 +1476,25 @@ cl_int transfer(cl_command_queue queue, cl_mem handle, cl_bool blocking, size_t 
         if (q->context != b->context) return CL_INVALID_CONTEXT;
         auto plan = plan_transfer(b->size, b->size, offset, n);
         if ((!src && !dst) || blocking > CL_TRUE || !plan || !plan->direct) return CL_INVALID_VALUE;
+        if (b->mapped(offset+b->offset,n,src!=nullptr)) return CL_INVALID_OPERATION;
         if (!b->permitsHost(src != nullptr)) return CL_INVALID_OPERATION;
-        if (auto error = dependencies(*q, count, list, out)) return error;
+        bool defer=false;
+        // A raw host pointer cannot borrow a map across asynchronous
+        // delivery. A later unmap may fail independently or snapshot early.
+        const auto base=reinterpret_cast<uintptr_t>(src ? src : dst);
+        if (n>UINTPTR_MAX-base) return CL_INVALID_VALUE;
+        if (!blocking && MapBytes::overlaps(base,n)) return CL_INVALID_OPERATION;
+        if (auto error = dependencies(*q, count, list, out, &defer,blocking)) return error;
+        if (defer) {
+            if (blocking) return CL_INVALID_OPERATION;
+            offset+=b->offset;
+            if (!src) return reserve(q,out,CL_COMMAND_READ_BUFFER,count,list,{},
+                [b,offset,n,dst]{ return gpu::read(b->buffer,offset,n,dst); },b);
+            // CL_FALSE writes require the caller to keep source bytes stable
+            // until completion. Keep that rule and the original pointer.
+            return reserve(q,out,CL_COMMAND_WRITE_BUFFER,count,list,b,
+                [b,offset,n,src]{ return gpu::write(b->buffer,offset,n,src); });
+        }
         return enqueue(q, out, src ? CL_COMMAND_WRITE_BUFFER : CL_COMMAND_READ_BUFFER, blocking, [&] {
             if (src) b->invalidate();
             offset += b->offset;
@@ -1088,6 +1543,7 @@ cl_int clEnqueueMigrateMemObjects(cl_command_queue queue, cl_uint count, const c
             auto mem=lookup(objects[i]);
             if (!mem) return CL_INVALID_MEM_OBJECT;
             if (q->context!=mem->context) return CL_INVALID_CONTEXT;
+            if (mem->mapped(mem->offset,mem->size,true)) return CL_INVALID_OPERATION;
             resident.push_back({i,mem->buffer,mem->offset,mem->size});
         }
         if (auto err=dependencies(*q,n,list,out)) return err;
@@ -1144,8 +1600,12 @@ cl_int clEnqueueCopyBuffer(cl_command_queue queue, cl_mem source, cl_mem destina
             !plan_transfer(dst->size, dst->size, to, n)) return CL_INVALID_VALUE;
         from += src->offset;
         to += dst->offset;
+        if (src->mapped(from,n,false) || dst->mapped(to,n,true)) return CL_INVALID_OPERATION;
         if (src->buffer == dst->buffer && (from < to ? to-from : from-to) < n) return CL_MEM_COPY_OVERLAP;
-        if (auto err = dependencies(*q, count, list, out)) return err;
+        bool defer=false;
+        if (auto err=dependencies(*q,count,list,out,&defer)) return err;
+        if (defer) return reserve(q,out,CL_COMMAND_COPY_BUFFER,count,list,dst,
+            [src,dst,from,to,n]{ return gpu::moveBytes(src->buffer,dst->buffer,from,to,n); },src);
         return enqueue(q, out, CL_COMMAND_COPY_BUFFER, false, [&] {
             // A device error can leave the outcome unknown. Never restore
             // an observation after entering the mutation path.
@@ -1168,7 +1628,18 @@ cl_int clEnqueueFillBuffer(cl_command_queue queue, cl_mem handle, const void* pa
         if (!pattern || !width || width > 128 || (width & (width-1)) ||
             offset % width || n % width || !plan_transfer(dst->size, dst->size, offset, n))
             return CL_INVALID_VALUE;
-        if (auto err = dependencies(*q, count, list, out)) return err;
+        bool defer=false;
+        if (auto err=dependencies(*q,count,list,out,&defer)) return err;
+        if (dst->mapped(offset+dst->offset,n,true)) return CL_INVALID_OPERATION;
+        if (defer) {
+            std::array<std::byte,128> snapshot{};
+            std::memcpy(snapshot.data(),pattern,width);
+            offset+=dst->offset;
+            return reserve(q,out,CL_COMMAND_FILL_BUFFER,count,list,dst,
+                [dst,offset,n,snapshot,width]{
+                    return gpu::moveBytes({},dst->buffer,0,offset,n,{snapshot.data(),width});
+                });
+        }
         return enqueue(q, out, CL_COMMAND_FILL_BUFFER, false, [&] {
             dst->invalidate();
             return gpu::moveBytes({}, dst->buffer, 0, dst->offset + offset, n,
@@ -1176,17 +1647,109 @@ cl_int clEnqueueFillBuffer(cl_command_queue queue, cl_mem handle, const void* pa
         });
     }));
 }
-void* clEnqueueMapBuffer(cl_command_queue, cl_mem, cl_bool, cl_map_flags, size_t, size_t, cl_uint,
-                         const cl_event*, cl_event*, cl_int* error) {
-    CL_CALL();
-    if (error) *error = CL_INVALID_OPERATION;
-    CL_TRACE(traceCall.result(CL_INVALID_OPERATION));
-    return nullptr;
+void* clEnqueueMapBuffer(cl_command_queue queue, cl_mem handle, cl_bool blocking, cl_map_flags flags,
+                         size_t offset, size_t n, cl_uint count, const cl_event* list, cl_event* out,
+                         cl_int* error) {
+    CL_CALL({"queue",traceId(queue)},{"buffer",traceId(handle)},{"flags",flags},
+            {"offset",offset},{"size",n},{"blocking",blocking});
+    void* result = nullptr;
+    const cl_int code = invoke([&]() -> cl_int {
+        auto q = lookup(queue);
+        if (!q) return CL_INVALID_COMMAND_QUEUE;
+        auto b = lookup(handle);
+        if (!b || !b->references) return CL_INVALID_MEM_OBJECT;
+        if (b->context != q->context) return CL_INVALID_CONTEXT;
+        constexpr cl_map_flags valid = CL_MAP_READ | CL_MAP_WRITE | CL_MAP_WRITE_INVALIDATE_REGION;
+        const bool invalidate = flags == CL_MAP_WRITE_INVALIDATE_REGION;
+        const bool write = invalidate || (flags & CL_MAP_WRITE);
+        auto range = plan_transfer(b->size,b->size,offset,n);
+        if (!range || blocking > CL_TRUE || !flags || (flags & ~valid) ||
+            (!invalidate && (flags & CL_MAP_WRITE_INVALIDATE_REGION))) return CL_INVALID_VALUE;
+        if (!range->direct || (write && !b->permitsHost(true)) ||
+            ((flags & CL_MAP_READ) && !b->permitsHost(false))) return CL_INVALID_OPERATION;
+        progress(false);
+        bool defer=false;
+        if (auto err = dependencies(*q,count,list,out,&defer,blocking)) return err;
+        if ((defer && blocking) || conflicts(*q,*b,write,count,list)) return CL_INVALID_OPERATION;
+        offset += b->offset;
+        if (b->mapped(offset,n,write)) return CL_INVALID_OPERATION;
+        if (b->windows().size() >= UINT32_MAX) return CL_OUT_OF_RESOURCES;
+        // Reserve every potentially throwing allocation before a caller
+        // can acquire either the event or its associated map pointer.
+        auto bytes = std::make_shared<MapBytes>(b->buffer,n);
+        gpu::Storage storage(bytes,b->buffer.get());
+        std::list<Window> reservation;
+        reservation.push_back({handle,offset,n,write,bytes,{}});
+        std::vector<gpu::Binding> keep;
+        if (invalidate) keep.push_back({0,storage,offset,n});
+        if (defer) {
+            result=bytes->aligned;
+            return reserve(q,out,CL_COMMAND_MAP_BUFFER,count,list,write?b:nullptr,
+                [storage,bytes,offset,n,invalidate,keep=std::move(keep)]() mutable {
+                    if (invalidate) return gpu::checkpoint(std::move(keep));
+                    return gpu::read(storage,offset,n,bytes->aligned);
+                },{},b,&reservation.front(),&reservation);
+        }
+        const cl_int err = enqueue(q,out,CL_COMMAND_MAP_BUFFER,blocking,[&] {
+            if (write) b->invalidate();
+            if (invalidate) return gpu::checkpoint(std::move(keep));
+            return gpu::read(storage,offset,n,bytes->aligned);
+        });
+        if (err != CL_SUCCESS) return err;
+        reservation.front().ready = q->tail;
+        auto& all = b->windows();
+        all.splice(all.end(),reservation);
+        result = bytes->aligned;
+        return CL_SUCCESS;
+    });
+    if (error) *error = code;
+    CL_TRACE(traceCall.result(code));
+    return code == CL_SUCCESS ? result : nullptr;
 }
-cl_int clEnqueueUnmapMemObject(cl_command_queue, cl_mem, void*, cl_uint, const cl_event*, cl_event*) {
-    CL_CALL();
-    return CL_RESULT(CL_INVALID_OPERATION);
+cl_int clEnqueueUnmapMemObject(cl_command_queue queue, cl_mem handle, void* pointer, cl_uint count,
+                               const cl_event* list, cl_event* out) {
+    CL_CALL({"queue",traceId(queue)},{"buffer",traceId(handle)},{"count",count});
+    return CL_RESULT(invoke([&]() -> cl_int {
+        auto q = lookup(queue);
+        if (!q) return CL_INVALID_COMMAND_QUEUE;
+        auto b = lookup(handle);
+        if (!b || !b->references) return CL_INVALID_MEM_OBJECT;
+        if (b->context != q->context) return CL_INVALID_CONTEXT;
+        progress(false);
+        auto& all = b->windows();
+        const auto it = std::find_if(all.begin(),all.end(),[&](const Window& w) {
+            return w.view == handle && w.bytes->aligned == pointer;
+        });
+        if (it == all.end() || it->unmapping) return CL_INVALID_VALUE;
+        bool defer=false;
+        if (auto err = dependencies(*q,count,list,out,&defer)) return err;
+        if (it->gate) return CL_INVALID_OPERATION;
+        const auto state = gpu::status(it->ready);
+        if (state == EventState::failed) return CL_OUT_OF_RESOURCES;
+        gpu::Storage storage(it->bytes,b->buffer.get());
+        const bool fence = !it->writes || state != EventState::complete;
+        std::vector<gpu::Binding> keep;
+        if (fence) keep.push_back({0,storage,it->begin,it->size});
+        if (defer) {
+            return reserve(q,out,CL_COMMAND_UNMAP_MEM_OBJECT,count,list,it->writes?b:nullptr,
+                [storage,lease=it->bytes,begin=it->begin,n=it->size,fence,keep=std::move(keep)]() mutable {
+                    if (fence) return gpu::checkpoint(std::move(keep));
+                    return gpu::write(storage,begin,n,lease->aligned);
+                },{},b,&*it);
+        }
+        const cl_int err = enqueue(q,out,CL_COMMAND_UNMAP_MEM_OBJECT,false,[&] {
+            // Before completion a nonblocking pointer cannot have any
+            // legitimate host edits. Do not overwrite the pending read with
+            // staging zeros. The ordered fence retains both allocations.
+            if (fence) return gpu::checkpoint(std::move(keep));
+            b->invalidate();
+            return gpu::write(storage,it->begin,it->size,pointer);
+        });
+        if (err == CL_SUCCESS) all.erase(it);
+        return err;
+    }));
 }
+// End private mapping experiment.
 // Task commands use the same validated launch and submission path. Keep
 // their distinct event type even after the application releases the kernel.
 static cl_int enqueueRange(cl_command_queue queue, cl_kernel handle, cl_uint dims, const size_t* offset,
@@ -1251,6 +1814,7 @@ static cl_int enqueueRange(cl_command_queue queue, cl_kernel handle, cl_uint dim
             }
             if (bytes ? *bytes > b->size : (*counts)[arg.ordinal] > b->size / sizeof(float))
                 return CL_INVALID_GLOBAL_WORK_SIZE;
+            if (b->mapped(b->offset,b->size,arg.access!=Access::read)) return CL_INVALID_OPERATION;
             for (auto& prior : bindings)
                 if (prior.storage == b->buffer) return CL_INVALID_OPERATION;
             // Fail closed even if validation of a later argument or launch
@@ -1279,6 +1843,10 @@ cl_int clEnqueueTask(cl_command_queue queue, cl_kernel handle, cl_uint count, co
 cl_int clFlush(cl_command_queue queue) {
     CL_CALL({"queue", traceId(queue)});
     if (!lookup(queue)) return CL_RESULT(CL_INVALID_COMMAND_QUEUE);
+    if (!pending.empty()) {
+        auto result=invoke([] { progress(true); return CL_SUCCESS; });
+        if (result) return CL_RESULT(result);
+    }
 #ifdef CLWEBGPU_BATCH
     return CL_RESULT(invoke([] { return gpu::flush() ? CL_SUCCESS : CL_OUT_OF_RESOURCES; }));
 #else
@@ -1290,7 +1858,13 @@ cl_int clFinish(cl_command_queue queue) {
     return CL_RESULT(invoke([&] {
         auto q = lookup(queue);
         if (!q) return CL_INVALID_COMMAND_QUEUE;
-        return gpu::wait(q->tail) && gpu::available() ? CL_SUCCESS : CL_OUT_OF_RESOURCES;
+        if (auto e = q->held.lock()) {
+            auto result=drive(e);
+            if (result==CL_INVALID_OPERATION) return CL_INVALID_OPERATION;
+            if (result && !q->rejected) return CL_OUT_OF_RESOURCES;
+        }
+        const bool ok=gpu::wait(q->tail) && gpu::available();
+        return ok && !std::exchange(q->rejected,false) ? CL_SUCCESS : CL_OUT_OF_RESOURCES;
     }));
 }
 cl_int clWaitForEvents(cl_uint n, const cl_event* list) {
@@ -1299,18 +1873,23 @@ cl_int clWaitForEvents(cl_uint n, const cl_event* list) {
         if (!n || !list) return CL_INVALID_VALUE;
         // Snapshot every ticket before the first Asyncify suspension. The
         // caller's list is borrowed and can change while the browser runs.
-        std::vector<gpu::Ticket> tickets;
+        std::vector<Signal> events;
         cl_context context = nullptr;
         for (cl_uint i = 0; i < n; ++i) {
             auto e = lookup(list[i]);
             if (!e) return CL_INVALID_EVENT;
-            if (!i) context = e->queue->context.get();
-            if (e->queue->context.get() != context) return CL_INVALID_CONTEXT;
-            tickets.push_back(e->ticket);
+            if (!i) context = contextOf(e).get();
+            if (contextOf(e).get() != context) return CL_INVALID_CONTEXT;
+            events.push_back(std::move(e));
         }
+        progress(false);
+        for (const auto& e:events) if (needsOwner(e)) return CL_INVALID_OPERATION;
         bool ok = true;
-        for (const auto& ticket : tickets)
-            if (!gpu::wait(ticket)) ok = false;
+        for (const auto& e:events) {
+            if (e->ticket && !e->reservedOrder) {
+                if (!gpu::wait(e->ticket)) ok=false;
+            } else if (drive(e)) ok=false;
+        }
         return ok ? CL_SUCCESS : CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
     }));
 }
@@ -1335,16 +1914,13 @@ cl_int clGetEventInfo(cl_event handle, cl_event_info key, size_t n, void* out, s
     case CL_EVENT_COMMAND_QUEUE:
         return CL_RESULT(info.value(e->queue.get()));
     case CL_EVENT_CONTEXT:
-        return CL_RESULT(info.value(e->queue->context.get()));
+        return CL_RESULT(info.value(contextOf(e).get()));
     case CL_EVENT_COMMAND_TYPE:
         return CL_RESULT(info.value(e->type));
     case CL_EVENT_REFERENCE_COUNT:
         return CL_RESULT(info.value<cl_uint>(e->references));
     case CL_EVENT_COMMAND_EXECUTION_STATUS: {
-        auto state = gpu::status(e->ticket);
-        return CL_RESULT(info.value<cl_int>(state == EventState::complete ? CL_COMPLETE
-                                  : state == EventState::failed ? CL_OUT_OF_RESOURCES
-                                                                : CL_SUBMITTED));
+        return CL_RESULT(info.value<cl_int>(observed(e)));
     }
     default:
         return CL_RESULT(CL_INVALID_VALUE);

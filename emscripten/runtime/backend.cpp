@@ -4,6 +4,7 @@
 #endif
 #include "trace.hpp"
 #include "completion.hpp"
+#include "read-slot.hpp"
 #include <algorithm>
 #include <cstring>
 #include <deque>
@@ -55,11 +56,22 @@ struct Command : Completion {
     std::vector<Binding> resources;
     Executable executable;
     wgpu::Buffer uniform, staging, scratch;
+    // Only an unsuccessful command can still own staging here. A pending
+    // map holds the command until its callback revokes or retires the map.
+    void discardStaging() {
+        auto handle = std::exchange(staging, nullptr);
+        if (handle) handle.Destroy();
+    }
+    ~Command() { discardStaging(); }
 };
 
 namespace {
 Instance instance;
 Device device;
+// Zero is the explicit retirement policy. A private qualification build
+// can substitute a bounded exact-size idle slot. Never pool application data.
+constexpr size_t idleReadLimit = 0;
+ReadSlot<wgpu::Buffer, idleReadLimit> readSlot;
 ComputePipeline byteTransfer;
 Capabilities caps;
 bool failed = false, closing = false, destroyed = false, suspended = false;
@@ -95,11 +107,12 @@ EM_JS(int, hardware, (WGPUAdapter handle), {
 
 void fail(const char* stage, StringView reason = {}) {
     failed = true;
+    readSlot.close();
     // A late map callback can still arrive after loss or timeout. Revoke all
     // host pointers before returning an error to the caller.
     for (auto& c : pending) {
         CL_COMMAND(ASYNC, "failed", "command", c);
-        c->cancel([&] { c->staging.Unmap(); });
+        c->cancel([&] { c->staging.Unmap(); c->discardStaging(); });
     }
 #ifdef CLWEBGPU_BATCH
     deferred.reset();
@@ -138,6 +151,12 @@ wgpu::Buffer buffer(size_t n, BufferUsage usage) {
     return device.CreateBuffer(&desc);
 }
 
+wgpu::Buffer acquireStaging(size_t bytes) {
+    return readSlot.take(bytes, [](size_t n) {
+        return buffer(n, BufferUsage::CopyDst | BufferUsage::MapRead);
+    });
+}
+
 // All logical queues share a single ordered GPUQueue. Map promises and error
 // scopes may settle out of order. Publish reads and events in submission order.
 void progress() {
@@ -151,7 +170,8 @@ void progress() {
         CL_TRACE(if (c->staging) CL_COMMAND(ASYNC, "readback", "unmapped", c, {"bytes",c->bytes}));
         c->resources.clear();
         c->executable.reset();
-        c->staging = nullptr;
+        // Both map and validation have completed and copy() has unmapped.
+        if (c->staging) readSlot.retired(c->bytes, std::move(c->staging));
         c->uniform = nullptr;
         c->scratch = nullptr;
         CL_TRACE(c->temporary.close());
@@ -191,9 +211,15 @@ Ticket submit(const Ticket& c) {
         CL_COMMAND(ASYNC, "map", "request", c, {"bytes",c->bytes});
         auto mapping = c->staging.MapAsync(MapMode::Read, 0, c->bytes, spontaneous,
             [c](MapAsyncStatus status, StringView message) {
-                if (status != MapAsyncStatus::Success) return fail("MapAsync", message);
+                if (status != MapAsyncStatus::Success) {
+                    c->discardStaging();
+                    return fail("MapAsync", message);
+                }
                 CL_COMMAND(ASYNC, "callback", "mapped", c);
-                if (!c->mapReady([&] { c->staging.Unmap(); })) return;
+                if (!c->mapReady([&] { c->staging.Unmap(); })) {
+                    c->discardStaging();
+                    return;
+                }
                 c->done = true;
                 progress();
             });
@@ -479,7 +505,7 @@ Ticket rectangular(Storage src, Storage dst, Rect from, Rect to, const void* inp
         c->bytes=n;
         c->destination=output;
         c->scatter=to;
-        c->staging=buffer(n,BufferUsage::CopyDst|BufferUsage::MapRead);
+        c->staging=acquireStaging(n);
         CL_TRACE(c->temporary.open("staging",n,c->serial));
         for (size_t i=0;i<from.rows;++i)
             encoder.CopyBufferToBuffer(src->value,from.at(i),c->staging,i*w,w);
@@ -599,7 +625,7 @@ Ticket read(Storage b, size_t offset, size_t n, void* dst) {
     c->resources.push_back({0, b});
     c->bytes = n;
     c->destination = dst;
-    c->staging = buffer(n, BufferUsage::CopyDst | BufferUsage::MapRead);
+    c->staging = acquireStaging(n);
     CL_TRACE(c->temporary.open("staging",n,c->serial));
     CL_COMMAND(WEBGPU, "copy", "readback", c, {"id",b->label.id}, {"offset",offset}, {"bytes",n});
     auto encoder = device.CreateCommandEncoder();
@@ -686,6 +712,7 @@ bool shutdown() {
     closing = true;
     CL_LOG(WEBGPU, "destroy", "device");
     byteTransfer = nullptr;
+    readSlot.close();
     device.Destroy();
     device = nullptr;
     return complete && destroyed && !failed;

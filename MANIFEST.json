@@ -1,292 +1,401 @@
 {
-  "name": "opencl-webgpu-0.4.0-alpha.5-sdk-source",
-  "version": "0.4.0-alpha.5",
-  "host": "darwin-arm64",
+  "api": {
+    "Experimental": 4,
+    "Rejected": 1,
+    "Restricted": 29,
+    "Supported": 33,
+    "Unimplemented": 21
+  },
   "author": "Anthony Liot",
   "files": {
+    "API.md": {
+      "origin": "project documentation",
+      "sha256": "a9a0f36de45e60722274817351f0d3bdaa5a7ed60d76d170e2802b011eaa46c9",
+      "terms": "MIT"
+    },
     "LICENSE": {
+      "origin": "alpha.5",
       "sha256": "c46d0c4a0961d508d3c47e4e118954cb6f0155ea24e25500f629f0ee358ebcf8",
       "terms": "MIT"
     },
-    "runtime/abi.cpp": {
-      "sha256": "17701017f6bf8f28b283865ea092327bab44b7a7993ab4542c8df77319e0ae0f",
+    "README.md": {
+      "origin": "project documentation",
+      "sha256": "7baa80bd4ad920e6fb1add3db8d0d9df8ebd1863da96c3c2dc6948311cfca4d8",
       "terms": "MIT"
     },
-    "runtime/abi.hpp": {
-      "sha256": "5d6a2241b544c860ec11d6ea708155cb6d2b9648f92d39f151a5289ba0afeb05",
+    "cmake/OpenCLConfig.cmake": {
+      "origin": "alpha.5",
+      "sha256": "9d494656fff3425e6edce53323448a15a27a868e9d722d4e0c7f66b13e017f1a",
       "terms": "MIT"
     },
-    "runtime/backend.hpp": {
-      "sha256": "ae4d6a3dbea17d5d035446fe1473f6ea9311eaa50061e08d78a42f98ca05efb4",
+    "docs/SDK_DEPENDENCIES.json": {
+      "origin": "alpha.5",
+      "sha256": "0909a4efa827879e430278af356c13fd57c76c8e13d124e346617769973c89dd",
       "terms": "MIT"
     },
-    "runtime/byte-transfer.hpp": {
-      "sha256": "6c1b6f0ee7afcc60b60b46c53388e889ee365d8eb39dd3cc5a6e9f95db9aa48a",
+    "docs/SDK_NOTICES.md": {
+      "origin": "alpha.5",
+      "sha256": "95ffd083944958c76aac754ebf04b85fdb7c9b6abffcacd82ba32a1d326127ac",
       "terms": "MIT"
     },
-    "runtime/completion.hpp": {
-      "sha256": "b6011e1d91660a8e584aae2ca0457834eb28356c294438fb2c8a3d581a3ef567",
-      "terms": "MIT"
-    },
-    "runtime/core.cpp": {
-      "sha256": "5a5205272e73af34945cf003ecabd6c9b2f135dedaa3bddaad14b5d55b249a00",
-      "terms": "MIT"
-    },
-    "runtime/core.hpp": {
-      "sha256": "9e5956b497fa59481c36b3bcce63778c719b19acd5b913371cac516f8f5fbfe5",
-      "terms": "MIT"
-    },
-    "runtime/opencl.cpp": {
-      "sha256": "99ae090dfedada6e5ee7d0927d22ba74d54cbadb30dd4952bbd2e61191411255",
-      "terms": "MIT"
-    },
-    "runtime/opencl.hpp": {
-      "sha256": "4a837ff4f97b632fcc9afba276fe78b0ea3142e7585ab6437b17172cd4fc702a",
-      "terms": "MIT"
-    },
-    "runtime/planning.cpp": {
-      "sha256": "fc54c92f3cc9ab0686178d36e087f2c2cbb922a4dc9fddbb2fe2f9acf9a56d8a",
-      "terms": "MIT"
-    },
-    "runtime/planning.hpp": {
-      "sha256": "d98ce40644f9d5068e74f0ab0b93d58888bd8c30aa0973edaca714a82543d632",
-      "terms": "MIT"
-    },
-    "runtime/trace.hpp": {
-      "sha256": "6b586a10a8563a5ca23aa70eb677dd309b6b151cc06f67a48fcbc61957b46c71",
-      "terms": "MIT"
-    },
-    "runtime/upload.hpp": {
-      "sha256": "77bb3296b1ea8d3aaaa12c54335993bd28555da6194e325adc755dbab3b2a385",
+    "docs/SDK_TOOLCHAIN.md": {
+      "origin": "project documentation",
+      "sha256": "c552c2413d2b0ed56f43c5423e05ca97b1949dd0a65cc22991301869f098d909",
       "terms": "MIT"
     },
     "emscripten/port/CMakeLists.txt": {
+      "origin": "alpha.5",
       "sha256": "821ed9561d519a3252bcff9acb67fba579b559018ccacc6e8a409e85445e17b2",
       "terms": "MIT"
     },
     "emscripten/port/lifecycle.h": {
+      "origin": "alpha.5",
       "sha256": "d413ef978e3010b186fc91d950363e7f7d010764dd32da24c7b2d3fc1358ec3b",
       "terms": "MIT"
     },
     "emscripten/port/lifecycle.hpp": {
+      "origin": "alpha.5",
       "sha256": "22cf15e3b9bdb318c03587585c96c8d4d480184ed109e70b41b20e133f26d94d",
       "terms": "MIT"
     },
     "emscripten/port/opencl-webgpu.py": {
+      "origin": "alpha.5",
       "sha256": "b2b975ca278e4e88bb7758d7e1e0909f687907162406874d60a6209da70b7fc1",
       "terms": "MIT"
     },
     "emscripten/port/registry.cpp.in": {
+      "origin": "alpha.5",
       "sha256": "f628f44092d998eac54571c9b338c5ce4e9302191f1bb7632b56938f4a48008d",
       "terms": "MIT"
     },
     "emscripten/runtime/backend.cpp": {
-      "sha256": "8f736fd675ec8d3d720e8b2284989a0b7b227949b741b1b3004adb6f0740df87",
+      "origin": "project runtime",
+      "sha256": "9258a359b6a12396d2254ca1c210a926aa5f2f743af9ebd6b1e95de2441a0c79",
       "terms": "MIT"
     },
     "emscripten/runtime/trace.cpp": {
+      "origin": "alpha.5",
       "sha256": "40e30b4ec9eb96de30fccb0cdebdeffda0a1603b72313c9cf5672807c3626bb7",
       "terms": "MIT"
     },
     "emscripten/runtime/trace.mjs": {
+      "origin": "alpha.5",
       "sha256": "6510c68325df0f4a8f105a75b17a8751d6a86d83013daef39a2bc271fffc8083",
       "terms": "MIT"
     },
-    "cmake/OpenCLConfig.cmake": {
-      "sha256": "9d494656fff3425e6edce53323448a15a27a868e9d722d4e0c7f66b13e017f1a",
+    "runtime/abi.cpp": {
+      "origin": "alpha.5",
+      "sha256": "17701017f6bf8f28b283865ea092327bab44b7a7993ab4542c8df77319e0ae0f",
       "terms": "MIT"
     },
-    "tools/compile-twice.mjs": {
-      "sha256": "f4b6d83a1cc274fb1edb5f4c9d3d356245d54f054e5c043d859a3973b04314c5",
+    "runtime/abi.hpp": {
+      "origin": "alpha.5",
+      "sha256": "5d6a2241b544c860ec11d6ea708155cb6d2b9648f92d39f151a5289ba0afeb05",
       "terms": "MIT"
     },
-    "tools/emit-package.mjs": {
-      "sha256": "fd029538f0723200d55138889c492a44da698bedb84e02de9e21b5ae0518ac05",
+    "runtime/backend.hpp": {
+      "origin": "alpha.5",
+      "sha256": "ae4d6a3dbea17d5d035446fe1473f6ea9311eaa50061e08d78a42f98ca05efb4",
       "terms": "MIT"
     },
-    "tools/spirv-ubo-normalize.mjs": {
-      "sha256": "4d0edc6c3c05fa961d90d09e9f7394e690cc82d23321eaf6b19dc7861b44f0c7",
+    "runtime/byte-transfer.hpp": {
+      "origin": "alpha.5",
+      "sha256": "6c1b6f0ee7afcc60b60b46c53388e889ee365d8eb39dd3cc5a6e9f95db9aa48a",
       "terms": "MIT"
     },
-    "tools/toolchain.json": {
-      "sha256": "411313bb23490d6899035402dfa003ae7cfd9881881f7f5d6520d80094e8d374",
+    "runtime/completion.hpp": {
+      "origin": "alpha.5",
+      "sha256": "b6011e1d91660a8e584aae2ca0457834eb28356c294438fb2c8a3d581a3ef567",
       "terms": "MIT"
     },
-    "tools/toolchain.mjs": {
-      "sha256": "0b14cd1e6a3aa24c53626c3fdc82adb78ec3590e4d736411d571c5137bb0f802",
+    "runtime/core.cpp": {
+      "origin": "alpha.5",
+      "sha256": "5a5205272e73af34945cf003ecabd6c9b2f135dedaa3bddaad14b5d55b249a00",
       "terms": "MIT"
     },
-    "tools/check-native.mjs": {
-      "sha256": "226458356e20d08045ca9edbe6e1bdda431e524050618a6fd5fcd5cf080625d4",
+    "runtime/core.hpp": {
+      "origin": "alpha.5",
+      "sha256": "9e5956b497fa59481c36b3bcce63778c719b19acd5b913371cac516f8f5fbfe5",
       "terms": "MIT"
     },
-    "tools/stable-sdk.mjs": {
-      "sha256": "b29ed63a4dcf8ce6be183f4a97e9470149c3c90f2469252c47c379991326c7ef",
+    "runtime/idle.hpp": {
+      "origin": "project runtime",
+      "sha256": "61044fb1b211394b4c9c3ef09d0bf0e44306c9fdde19957ba958010483b34ade",
       "terms": "MIT"
     },
-    "tools/a0/compile.mjs": {
-      "sha256": "7939f63a1545e974a4084e122889aa0d71ae1794c459f82485397e0df52c2245",
+    "runtime/opencl.cpp": {
+      "origin": "project runtime",
+      "sha256": "9cf3de816796a6cda74bf0b1e57bb5b1461406bb7973ee81a0292547ed64809f",
       "terms": "MIT"
     },
-    "tools/a0/frontend.mjs": {
-      "sha256": "c6945bdb0f6ce274b3d0f30339236e846e81d090d2224e29ab8e85905d008baf",
+    "runtime/opencl.hpp": {
+      "origin": "alpha.5",
+      "sha256": "4a837ff4f97b632fcc9afba276fe78b0ea3142e7585ab6437b17172cd4fc702a",
       "terms": "MIT"
     },
-    "tools/a0/spirv.mjs": {
-      "sha256": "6d1e3f69e428bf6bc57b908e7ee0f8cc26e9ea66922a1042ea76a87ae8f5dc65",
+    "runtime/planning.cpp": {
+      "origin": "alpha.5",
+      "sha256": "fc54c92f3cc9ab0686178d36e087f2c2cbb922a4dc9fddbb2fe2f9acf9a56d8a",
       "terms": "MIT"
     },
-    "tools/a0/inspect/Cargo.toml": {
-      "sha256": "3ff4e512525596ab2f7b85b4aaf2e8f935153dc1b3c8550ac8075a832b301ec7",
+    "runtime/planning.hpp": {
+      "origin": "alpha.5",
+      "sha256": "d98ce40644f9d5068e74f0ab0b93d58888bd8c30aa0973edaca714a82543d632",
       "terms": "MIT"
     },
-    "tools/a0/inspect/src/main.rs": {
-      "sha256": "856c0c7a65cf3ae1f158223d96974490b3b361603f3b9fe6c2a7694572aa4d5d",
+    "runtime/read-slot.hpp": {
+      "origin": "project runtime",
+      "sha256": "90e4a28ca7dd7e0a7a1426eb0efd4ab469311c32be77b7c93a1dc85b30b15e89",
       "terms": "MIT"
     },
-    "samples/twice/CMakeLists.txt": {
-      "sha256": "ddf07202af48360769f1c52083fe7c364355d3a8659904c6af0e7bc2e5902675",
+    "runtime/trace.hpp": {
+      "origin": "alpha.5",
+      "sha256": "6b586a10a8563a5ca23aa70eb677dd309b6b151cc06f67a48fcbc61957b46c71",
       "terms": "MIT"
     },
-    "samples/twice/main.c": {
-      "sha256": "3f264a3c36809d0eed58e56a5bda30a6f6f90bb039cbe54da2aa35c57cb4ef33",
-      "terms": "MIT"
-    },
-    "samples/twice/twice.cl": {
-      "sha256": "a123e4a6a2b654e351ae726bea76120259f880d46a6a492b94ba467e99f7f894",
+    "runtime/upload.hpp": {
+      "origin": "alpha.5",
+      "sha256": "77bb3296b1ea8d3aaaa12c54335993bd28555da6194e325adc755dbab3b2a385",
       "terms": "MIT"
     },
     "samples/consumers/counters/CMakeLists.txt": {
+      "origin": "alpha.5",
       "sha256": "5465cb90d31521b83cc00ead66210a5043cd5b5e0dd92688830e82a5e4587119",
       "terms": "MIT"
     },
-    "samples/consumers/counters/main.c": {
-      "sha256": "154c3ac51799f67e470bb8bbcdc97de64376a7befe096ddedc5204860fa11ee2",
-      "terms": "MIT"
-    },
     "samples/consumers/counters/kernel.cl": {
+      "origin": "alpha.5",
       "sha256": "3d0ea5e5870dcbc746c4b2bc2bddd8f4468a7a7be1879c42d2fd028322451587",
       "terms": "MIT"
     },
+    "samples/consumers/counters/main.c": {
+      "origin": "alpha.5",
+      "sha256": "154c3ac51799f67e470bb8bbcdc97de64376a7befe096ddedc5204860fa11ee2",
+      "terms": "MIT"
+    },
     "samples/consumers/discover/CMakeLists.txt": {
+      "origin": "alpha.5",
       "sha256": "1f70c386acccea956e20374af252291c39be26467a2545ffb09aca841ff97293",
       "terms": "MIT"
     },
-    "samples/consumers/discover/main.c": {
-      "sha256": "7a11158e83401ce9a597c8e2ab5d475950614fa6fcb50f78986ee1c21aec5cf8",
-      "terms": "MIT"
-    },
     "samples/consumers/discover/kernel.cl": {
+      "origin": "alpha.5",
       "sha256": "288d471d9a9a314489b6ddeda43494f4e558e4629841317cb8954a37176dd443",
       "terms": "MIT"
     },
+    "samples/consumers/discover/main.c": {
+      "origin": "alpha.5",
+      "sha256": "7a11158e83401ce9a597c8e2ab5d475950614fa6fcb50f78986ee1c21aec5cf8",
+      "terms": "MIT"
+    },
+    "samples/consumers/extension-discovery/CMakeLists.txt": {
+      "origin": "alpha.5",
+      "sha256": "e08b658ca7baeba5634a1a4a36aebcadf0c91b675c81d5d70a11a1a1a6e0bb12",
+      "terms": "MIT"
+    },
+    "samples/consumers/extension-discovery/binding.cpp": {
+      "origin": "alpha.5",
+      "sha256": "04f27c1ee5c57005d65089c9f9a3a6c7d6bfa9d78a0188e9594ad1c830a7652c",
+      "terms": "MIT"
+    },
+    "samples/consumers/extension-discovery/main.c": {
+      "origin": "alpha.5",
+      "sha256": "682f3e0181c0d81d904952190c7cdda3a1522d5c0c0436c40b25c57455fce90e",
+      "terms": "MIT"
+    },
+    "samples/consumers/gain/CMakeLists.txt": {
+      "origin": "alpha.5",
+      "sha256": "ced76780218e458881453c63ef4e3d91d800cf0a582cddc56915e6b5faf08304",
+      "terms": "MIT"
+    },
+    "samples/consumers/gain/kernel.cl": {
+      "origin": "alpha.5",
+      "sha256": "801c10ad04f4ed0e8f88c2e2b2bc8b7308d475c2a7f2d169cd20ef646f99545f",
+      "terms": "MIT"
+    },
+    "samples/consumers/gain/main.cpp": {
+      "origin": "alpha.5",
+      "sha256": "8950c9ebbfd4e2c6e4347f58d87e1ee5c0b6cb30dfbe4ea775352079cb07b2ea",
+      "terms": "MIT"
+    },
+    "samples/consumers/host-access/CMakeLists.txt": {
+      "origin": "alpha.5",
+      "sha256": "0b67f477392b097ccf6abaf74acc1b88fe99ea9f838cbea3c3e370f3eb55b60a",
+      "terms": "MIT"
+    },
+    "samples/consumers/host-access/binding.cpp": {
+      "origin": "alpha.5",
+      "sha256": "7914c45bf51e360b3b47ff182985f24497752c72b4a201b64dc786396f01f8e4",
+      "terms": "MIT"
+    },
+    "samples/consumers/host-access/main.c": {
+      "origin": "alpha.5",
+      "sha256": "9dcc67b99807d1476421fa3d851cc9a4282e5f7b2869f35c6cb8b6f0926d312c",
+      "terms": "MIT"
+    },
+    "samples/consumers/joint-clients/CMakeLists.txt": {
+      "origin": "project examples",
+      "sha256": "1e5d1c790726f929df4d5dd3a072b135c736fd7ac86900b8aee160940a05baee",
+      "terms": "MIT"
+    },
+    "samples/consumers/joint-clients/hinge.cpp": {
+      "origin": "project examples",
+      "sha256": "dd3ad4ed52cf59dcda0f5a7f15ff863afc493472560049826f623216db3ca586",
+      "terms": "MIT"
+    },
+    "samples/consumers/joint-clients/splice.c": {
+      "origin": "project examples",
+      "sha256": "80613a29c2963250764d58f2a14d8cc857a8a6e835041e3418466cc0a77080fd",
+      "terms": "MIT"
+    },
     "samples/consumers/regions/CMakeLists.txt": {
+      "origin": "alpha.5",
       "sha256": "3453d1a675a84e272f9e78ff85f0246afb0e2bf27234b6fd09b274532b9f826a",
       "terms": "MIT"
     },
     "samples/consumers/regions/main.c": {
+      "origin": "alpha.5",
       "sha256": "21419dd641243f9e5513073c58b39921ebd129d8d90a4632b8ebdb7007faee8b",
       "terms": "MIT"
     },
-    "samples/consumers/gain/CMakeLists.txt": {
-      "sha256": "ced76780218e458881453c63ef4e3d91d800cf0a582cddc56915e6b5faf08304",
+    "samples/consumers/slices/CMakeLists.txt": {
+      "origin": "alpha.5",
+      "sha256": "c8678bf79d21e6c615e35cca7736439dd69a2176d577c920c3b3d88ce9e2dc0a",
       "terms": "MIT"
     },
-    "samples/consumers/gain/main.cpp": {
-      "sha256": "8950c9ebbfd4e2c6e4347f58d87e1ee5c0b6cb30dfbe4ea775352079cb07b2ea",
+    "samples/consumers/slices/ids.cl": {
+      "origin": "alpha.5",
+      "sha256": "feab8b9aad08834972b1dca57e1b3ccb855176e97ada8f5dfaad30ca8fa2dda5",
       "terms": "MIT"
     },
-    "samples/consumers/gain/kernel.cl": {
-      "sha256": "801c10ad04f4ed0e8f88c2e2b2bc8b7308d475c2a7f2d169cd20ef646f99545f",
+    "samples/consumers/slices/main.c": {
+      "origin": "alpha.5",
+      "sha256": "df63571494e5c8a99c11db36dd92e70f6850cdff46933573b13c2649e4de3e11",
       "terms": "MIT"
     },
     "samples/consumers/tails/CMakeLists.txt": {
+      "origin": "alpha.5",
       "sha256": "0d3d1345eccb642f39a930448e2cc75e79d800105ffbc2b23cbc87d777b1981e",
       "terms": "MIT"
     },
-    "samples/consumers/tails/main.c": {
-      "sha256": "670b1682c4b6a1ff0abd58d869b2a3f57864ca3a1a1666e0be436f34c9a76e99",
-      "terms": "MIT"
-    },
     "samples/consumers/tails/kernel.cl": {
+      "origin": "alpha.5",
       "sha256": "1dc1dd509b6f3d73fbfce994fd632cc663c8006af101e12e8b426efed3ce2784",
       "terms": "MIT"
     },
-    "tools/a0/inspect/Cargo.lock": {
-      "sha256": "cb4c00c6068c775d22c107b085a8d0a31dde1d3d15866cd4e38eb04740be0be3",
-      "terms": "Generated dependency metadata"
+    "samples/consumers/tails/main.c": {
+      "origin": "alpha.5",
+      "sha256": "670b1682c4b6a1ff0abd58d869b2a3f57864ca3a1a1666e0be436f34c9a76e99",
+      "terms": "MIT"
+    },
+    "samples/twice/CMakeLists.txt": {
+      "origin": "alpha.5",
+      "sha256": "ddf07202af48360769f1c52083fe7c364355d3a8659904c6af0e7bc2e5902675",
+      "terms": "MIT"
+    },
+    "samples/twice/main.c": {
+      "origin": "alpha.5",
+      "sha256": "3f264a3c36809d0eed58e56a5bda30a6f6f90bb039cbe54da2aa35c57cb4ef33",
+      "terms": "MIT"
+    },
+    "samples/twice/twice.cl": {
+      "origin": "alpha.5",
+      "sha256": "a123e4a6a2b654e351ae726bea76120259f880d46a6a492b94ba467e99f7f894",
+      "terms": "MIT"
     },
     "tools/a0/NOTICES.md": {
+      "origin": "alpha.5",
       "sha256": "8f3a897a313647635c231602c36ffdba0f749a4264d3c25335d2a495b083ed1d",
       "terms": "MIT"
     },
-    "docs/SDK_NOTICES.md": {
-      "sha256": "95ffd083944958c76aac754ebf04b85fdb7c9b6abffcacd82ba32a1d326127ac",
+    "tools/a0/compile.mjs": {
+      "origin": "alpha.5",
+      "sha256": "7939f63a1545e974a4084e122889aa0d71ae1794c459f82485397e0df52c2245",
       "terms": "MIT"
     },
-    "docs/SDK_DEPENDENCIES.json": {
-      "sha256": "0909a4efa827879e430278af356c13fd57c76c8e13d124e346617769973c89dd",
+    "tools/a0/frontend.mjs": {
+      "origin": "alpha.5",
+      "sha256": "c6945bdb0f6ce274b3d0f30339236e846e81d090d2224e29ab8e85905d008baf",
       "terms": "MIT"
     },
-    "docs/SDK_TOOLCHAIN.md": {
-      "sha256": "21e6b229b4bbcef642f7a34b12592992811fb44db2d221bc29f282a9f83501bf",
+    "tools/a0/inspect/Cargo.lock": {
+      "origin": "alpha.5",
+      "sha256": "cb4c00c6068c775d22c107b085a8d0a31dde1d3d15866cd4e38eb04740be0be3",
+      "terms": "Generated dependency metadata"
+    },
+    "tools/a0/inspect/Cargo.toml": {
+      "origin": "alpha.5",
+      "sha256": "3ff4e512525596ab2f7b85b4aaf2e8f935153dc1b3c8550ac8075a832b301ec7",
       "terms": "MIT"
     },
-    "README.md": {
-      "sha256": "0c3463f8e3f2dba0fee94180669bcd2ab9d3d21b21dbceab4afe1ff4ab14d8c2",
+    "tools/a0/inspect/src/main.rs": {
+      "origin": "alpha.5",
+      "sha256": "856c0c7a65cf3ae1f158223d96974490b3b361603f3b9fe6c2a7694572aa4d5d",
       "terms": "MIT"
     },
-    "API.md": {
-      "sha256": "9f80542b883cb48dc7655bd6ed23da8806784256e6decbbc87fd931b9e08cc3b",
+    "tools/a0/spirv.mjs": {
+      "origin": "alpha.5",
+      "sha256": "6d1e3f69e428bf6bc57b908e7ee0f8cc26e9ea66922a1042ea76a87ae8f5dc65",
       "terms": "MIT"
     },
-    "tools/sdk-inputs.mjs": {
-      "sha256": "1cf37e9f5577647e067803e1c3dad2210da082582008e0aaeb4651426fa034e0",
+    "tools/check-native.mjs": {
+      "origin": "alpha.5",
+      "sha256": "226458356e20d08045ca9edbe6e1bdda431e524050618a6fd5fcd5cf080625d4",
+      "terms": "MIT"
+    },
+    "tools/compile-twice.mjs": {
+      "origin": "alpha.5",
+      "sha256": "f4b6d83a1cc274fb1edb5f4c9d3d356245d54f054e5c043d859a3973b04314c5",
+      "terms": "MIT"
+    },
+    "tools/emit-package.mjs": {
+      "origin": "alpha.5",
+      "sha256": "fd029538f0723200d55138889c492a44da698bedb84e02de9e21b5ae0518ac05",
       "terms": "MIT"
     },
     "tools/install-port.mjs": {
+      "origin": "alpha.5",
       "sha256": "1a81d408803564e96ea141b9d346909471e12bab7c89c0e21ccd8957c5322afa",
       "terms": "MIT"
     },
     "tools/port-aot.mjs": {
+      "origin": "alpha.5",
       "sha256": "a227293f9e98141d42beeb3a4f2cc28e75a4edfa2bc8632c6a9643a661aa1bd5",
       "terms": "MIT"
     },
-    "samples/consumers/slices/main.c": {
-      "sha256": "df63571494e5c8a99c11db36dd92e70f6850cdff46933573b13c2649e4de3e11",
+    "tools/sdk-inputs.mjs": {
+      "origin": "project installer",
+      "sha256": "adb57b5a1e248b19967a88e698a07a7f7f8fff1be03f5c5fd4cf01de86552623",
       "terms": "MIT"
     },
-    "samples/consumers/slices/ids.cl": {
-      "sha256": "feab8b9aad08834972b1dca57e1b3ccb855176e97ada8f5dfaad30ca8fa2dda5",
+    "tools/spirv-ubo-normalize.mjs": {
+      "origin": "alpha.5",
+      "sha256": "4d0edc6c3c05fa961d90d09e9f7394e690cc82d23321eaf6b19dc7861b44f0c7",
       "terms": "MIT"
     },
-    "samples/consumers/slices/CMakeLists.txt": {
-      "sha256": "c8678bf79d21e6c615e35cca7736439dd69a2176d577c920c3b3d88ce9e2dc0a",
+    "tools/stable-sdk.mjs": {
+      "origin": "alpha.5",
+      "sha256": "b29ed63a4dcf8ce6be183f4a97e9470149c3c90f2469252c47c379991326c7ef",
       "terms": "MIT"
     },
-    "samples/consumers/host-access/main.c": {
-      "sha256": "9dcc67b99807d1476421fa3d851cc9a4282e5f7b2869f35c6cb8b6f0926d312c",
+    "tools/toolchain.json": {
+      "origin": "alpha.5",
+      "sha256": "411313bb23490d6899035402dfa003ae7cfd9881881f7f5d6520d80094e8d374",
       "terms": "MIT"
     },
-    "samples/consumers/host-access/binding.cpp": {
-      "sha256": "7914c45bf51e360b3b47ff182985f24497752c72b4a201b64dc786396f01f8e4",
-      "terms": "MIT"
-    },
-    "samples/consumers/host-access/CMakeLists.txt": {
-      "sha256": "0b67f477392b097ccf6abaf74acc1b88fe99ea9f838cbea3c3e370f3eb55b60a",
-      "terms": "MIT"
-    },
-    "samples/consumers/extension-discovery/CMakeLists.txt": {
-      "sha256": "e08b658ca7baeba5634a1a4a36aebcadf0c91b675c81d5d70a11a1a1a6e0bb12",
-      "terms": "MIT"
-    },
-    "samples/consumers/extension-discovery/main.c": {
-      "sha256": "682f3e0181c0d81d904952190c7cdda3a1522d5c0c0436c40b25c57455fce90e",
-      "terms": "MIT"
-    },
-    "samples/consumers/extension-discovery/binding.cpp": {
-      "sha256": "04f27c1ee5c57005d65089c9f9a3a6c7d6bfa9d78a0188e9594ad1c830a7652c",
+    "tools/toolchain.mjs": {
+      "origin": "alpha.5",
+      "sha256": "0b14cd1e6a3aa24c53626c3fdc82adb78ec3590e4d736411d571c5137bb0f802",
       "terms": "MIT"
     }
-  }
+  },
+  "host": "darwin-arm64",
+  "name": "opencl-webgpu-0.4.0-alpha.6-sdk-source",
+  "publicBase": {
+    "archive": "5421376e7d9bedf7abde36485b6901e2fd0b289990428b76ed4a631218ba1023",
+    "manifest": "fc036f7dd922bde41be48b55bd1c6967e7882f3b5e3ed7fbcb91ef8154e6a538",
+    "name": "opencl-webgpu-0.4.0-alpha.5-sdk-source"
+  },
+  "scope": "source-only developer preview",
+  "version": "0.4.0-alpha.6"
 }

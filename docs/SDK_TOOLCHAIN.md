@@ -1,4 +1,4 @@
-# Native prerequisites for 0.4.0-alpha.5
+# Native prerequisites for 0.4.0-alpha.6
 
 The tested host is macOS 27.3 on Apple silicon, with Xcode 27.3
 (27C47), AppleClang 21.0.0.21000503, Git, Python 3, Node 26.15.0,
@@ -17,7 +17,7 @@ On a machine where those versions are available, install them with
 of an identical executable. Check the installed bytes below. Keep the two
 SPIRV-Tools libraries with their executables and the zstd library at its
 Homebrew install name. Naga links the platform library and includes Rust
-dependencies. No tool executable or upstream archive is in this download.
+dependencies. No tool executable or upstream archive is in this source archive.
 
 ## Build the translators
 
@@ -57,7 +57,7 @@ or rely on a tool from another project checkout.
 ## Emscripten
 
 Follow the [quick start](../README.md) for the upstream arm64 7.0.5
-release or the pinned Homebrew 7.0.5-git control. The stable helper checks
+release. The Homebrew 7.0.5-git path remains a separate control. The stable helper checks
 [the upstream archive](../tools/stable-sdk.mjs) by SHA-256. It creates a
 local configuration, using the current Node executable. No global activation,
 emsdk edits or prior caches. The installer checks headers, the upstream
